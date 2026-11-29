@@ -30,5 +30,15 @@ export function useCronCompletion(crons: CronJobSnapshot[]): CompletionMessage |
 		}
 	}, [crons]);
 
+	useEffect(() => {
+		if (!completion) return;
+
+		const timer = setTimeout(() => {
+			setCompletion(null);
+		}, 8_000);
+
+		return () => clearTimeout(timer);
+	}, [completion?.id]);
+
 	return completion;
 }
