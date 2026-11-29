@@ -91,8 +91,16 @@ if (
     resizeTerminal(TUI_SIZE.columns, TUI_SIZE.rows);
 }
 
+/**
+ * pollIntervalMs al máximo que permite setTimeout (~24 días) = sin polling.
+ *
+ * Por defecto ink-picture consulta la posición de cada imagen cada 16 ms con un setState que casi siempre
+ * devuelve el mismo valor. React encola igual esos updates y solo los descarta cuando el componente se
+ * vuelve a renderizar; como PixelAvatar está memoizado nunca se renderiza, y la cola crece sin límite
+ * (~1,7 MB/min, ~2,4 GB por día). El avatar se re-renderiza solo cuando cambia su `layoutKey`.
+ */
 const instance = render(
-    <InkPictureProvider config={{ cacheSize: 10 }}>
+    <InkPictureProvider config={{ cacheSize: 10, pollIntervalMs: 2_147_483_647 }}>
         <App />
     </InkPictureProvider>,
     {
