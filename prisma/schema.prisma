@@ -13,6 +13,7 @@ model Guild {
   verifyMessageId String?
   reportChannelId String?
   createdAt       DateTime @default(now())
+  autoReplyEnabled Boolean  @default(false)
 }
 
 model GuildRole {
