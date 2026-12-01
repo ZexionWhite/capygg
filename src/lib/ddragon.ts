@@ -113,3 +113,19 @@ export function championDisplayNames(version: string): Promise<Map<string, strin
 		return names;
 	});
 }
+
+/** ID numérico del campeón -> id de Data Dragon (ej. `62` -> `MonkeyKing`), que es el nombre del archivo de su ícono. */
+export function championKeysById(version: string): Promise<Map<number, string>> {
+	return cachedStatic(`champion-keys:${version}`, async () => {
+		const keys = new Map<number, string>();
+		const json = (await fetchJson(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`)) as {
+			data?: Record<string, { id?: string; key?: string }>;
+		} | null;
+
+		for (const champion of Object.values(json?.data ?? {})) {
+			const numeric = Number(champion.key);
+			if (Number.isInteger(numeric) && champion.id) keys.set(numeric, champion.id);
+		}
+		return keys;
+	});
+}

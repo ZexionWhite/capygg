@@ -93,3 +93,26 @@ export interface RiotMatchSummary {
 	gameDuration: number;
 	participant: RiotMatchParticipant;
 }
+
+/** Jugador dentro de una partida en vivo (Spectator-V5). */
+export interface RiotActiveGameParticipant {
+	puuid?: string;
+	teamId: number;
+	championId: number;
+	/** `Nombre#TAG`. Los bots no lo traen. */
+	riotId?: string;
+	bot?: boolean;
+}
+
+/** Partida en vivo de un jugador (Spectator-V5). */
+export interface RiotActiveGame {
+	gameId: number;
+	gameType: string;
+	gameMode: string;
+	mapId: number;
+	/** Cola de la partida (`0` en personalizadas). */
+	gameQueueConfigId?: number;
+	/** Inicio en milisegundos desde epoch. Es `0` mientras la partida todavía está cargando. */
+	gameStartTime: number;
+	participants: RiotActiveGameParticipant[];
+}

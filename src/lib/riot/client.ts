@@ -2,6 +2,7 @@ import { REGIONS } from '../constants.js';
 import type { Region } from '../types/index.js';
 import type {
 	RiotAccountResponse,
+	RiotActiveGame,
 	RiotApiErrorKind,
 	RiotChampionMastery,
 	RiotLeagueEntry,
@@ -94,6 +95,23 @@ export class RiotClient {
 		);
 		if (!this.isLeagueEntriesResponse(data)) throw new RiotApiError('UNKNOWN', 'Riot returned an invalid TFT response.');
 		return data;
+	}
+
+	/** Partida en vivo de un jugador. Devuelve `null` si no está jugando (Riot responde 404 en ese caso). */
+	public async getActiveGameByPuuid(puuid: string, region: Region, priority: RiotRequestPriority = 'normal'): Promise<RiotActiveGame | null> {
+		const platform = REGIONS[region].platform;
+
+		try {
+			const data = await this.request<unknown>(
+				`https://${platform}.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/${encodeURIComponent(puuid)}`,
+				priority
+			);
+			if (!this.isActiveGameResponse(data)) throw new RiotApiError('UNKNOWN', 'Riot returned an invalid active game response.');
+			return data;
+		} catch (error) {
+			if (error instanceof RiotApiError && error.kind === 'NOT_FOUND') return null;
+			throw error;
+		}
 	}
 
 	public async getChampionMasteriesByPuuid(
@@ -304,6 +322,7 @@ export class RiotClient {
 		return new URL(url).pathname
 			.replace(/\/by-riot-id\/[^/]+\/[^/]+/i, '/by-riot-id/:gameName/:tagLine')
 			.replace(/\/by-puuid\/[^/]+/i, '/by-puuid/:puuid')
+			.replace(/\/by-summoner\/[^/]+/i, '/by-summoner/:puuid')
 			.replace(/\/matches\/[^/]+/i, '/matches/:matchId');
 	}
 
@@ -344,6 +363,21 @@ export class RiotClient {
 					typeof value.wins === 'number' &&
 					typeof value.losses === 'number'
 				);
+			})
+		);
+	}
+
+	private isActiveGameResponse(data: unknown): data is RiotActiveGame {
+		if (!data || typeof data !== 'object') return false;
+		const value = data as Record<string, unknown>;
+		return (
+			typeof value.gameId === 'number' &&
+			typeof value.gameStartTime === 'number' &&
+			Array.isArray(value.participants) &&
+			value.participants.every((participant) => {
+				if (!participant || typeof participant !== 'object') return false;
+				const entry = participant as Record<string, unknown>;
+				return typeof entry.championId === 'number' && typeof entry.teamId === 'number';
 			})
 		);
 	}
