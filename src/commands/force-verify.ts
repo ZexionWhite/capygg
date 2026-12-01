@@ -13,7 +13,7 @@ import { syncQueuePreferenceRoles } from '../lib/roles.js';
 const regionChoices = Object.keys(REGIONS).map((region) => ({ name: region, value: region }));
 
 @ApplyOptions<Command.Options>({
-	description: 'Force link a member League of Legends account',
+	description: 'Vincula la cuenta de LoL de un miembro sin verificación',
 	requiredUserPermissions: PermissionFlagsBits.Administrator
 })
 export class ForceVerifyCommand extends Command {
@@ -50,21 +50,21 @@ export class ForceVerifyCommand extends Command {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		try {
-			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 			const user = interaction.options.getUser('usuario', true);
 			let member: GuildMember;
 			try {
 				member = await interaction.guild.members.fetch(user.id);
 			} catch (error) {
 				this.container.logger.error(error);
-				return interaction.editReply(noticeMessage('error', 'No pude encontrar ese miembro dentro del servidor.'));
+				return interaction.editReply(noticeMessage('error', 'No encontré a ese miembro en el servidor.'));
 			}
-			if (!member) return interaction.editReply(noticeMessage('error', 'El usuario seleccionado no pertenece a este servidor.'));
+			if (!member) return interaction.editReply(noticeMessage('error', 'Esa persona no está en este servidor.'));
 
 			const { gameName, tagLine } = parseRiotId(interaction.options.getString('riot_id', true));
 			const regionValue = interaction.options.getString('region', true).toUpperCase();
 			if (!isRegion(regionValue))
-				return interaction.editReply(noticeMessage('error', `Región inválida. Usá una de estas: ${Object.keys(REGIONS).join(', ')}.`));
+				return interaction.editReply(noticeMessage('error', `Esa región no es válida. Elegí una de estas: ${Object.keys(REGIONS).join(', ')}.`));
 			const region: Region = regionValue;
 
 			const account = await riotClient.getAccountByRiotId(gameName, tagLine, region, 'critical');
@@ -72,7 +72,7 @@ export class ForceVerifyCommand extends Command {
 			const linkedAccount = await this.container.prisma.riotAccount.findUnique({ where: { puuid: account.puuid } });
 			if (linkedAccount && linkedAccount.discordId !== user.id) {
 				return interaction.editReply(
-					noticeMessage('error', 'Esa cuenta de Riot ya está vinculada a otro usuario. Usá `/force-unlink` primero si corresponde.')
+					noticeMessage('error', 'Esa cuenta de Riot ya está vinculada a otra persona. Si corresponde, desvinculala primero con `/force-unlink`.', 'Cuenta en uso')
 				);
 			}
 
@@ -122,19 +122,19 @@ export class ForceVerifyCommand extends Command {
 				}
 			}
 			await syncQueuePreferenceRoles(interaction.guild, user.id);
-			const lines = [`Se vinculó **${account.gameName}#${account.tagLine}** a ${user}.`];
-			if (!roleAssigned) lines.push('**Rol de región:** no se pudo asignar. Ejecutá `/setup` y verificá los permisos del bot.');
-			if (soloRank && !eloRoleAssigned) lines.push('**Rol de elo:** no se pudo asignar. Ejecutá `/setup` y verificá los permisos del bot.');
-			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta vinculada forzosamente'));
+			const lines = [`Listo, vinculé **${account.gameName}#${account.tagLine}** a ${user}.`];
+			if (!roleAssigned) lines.push('-# No pude darle el rol de región. Corré `/setup` y revisá mis permisos.');
+			if (soloRank && !eloRoleAssigned) lines.push('-# No pude darle el rol de elo. Corré `/setup` y revisá mis permisos.');
+			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta vinculada'));
 		} catch (error) {
 			this.container.logger.error(error);
 			if (error instanceof InvalidRiotIdError) {
 				return interaction.editReply(
-					noticeMessage('error', 'El Riot ID debe tener el formato `Nombre#TAG` y respetar los límites de longitud.')
+					noticeMessage('error', 'El Riot ID tiene que verse así: `Nombre#TAG`. El nombre admite hasta 16 caracteres y el tag hasta 5.')
 				);
 			}
 			if (error instanceof RiotApiError) return interaction.editReply(noticeMessage('error', riotErrorMessage(error)));
-			return interaction.editReply(noticeMessage('error', 'No pude completar la vinculación forzada. Revisá los logs para más detalles.'));
+			return interaction.editReply(noticeMessage('error', 'No pude vincular la cuenta. Probá de nuevo; si sigue fallando, mirá los logs.'));
 		}
 	}
 

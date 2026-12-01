@@ -64,7 +64,7 @@ async function runVerificationCycle(): Promise<string> {
 async function processChallenge(challenge: VerificationChallenge): Promise<void> {
 	if (!isRegion(challenge.region)) {
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
-		await notifyFailure(challenge, 'El desafío tenía una región inválida.');
+		await notifyFailure(challenge, 'Hubo un problema con la región de tu verificación. Empezá de nuevo desde el panel.');
 		return;
 	}
 
@@ -99,7 +99,7 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 
 	const reason = lastError
 		? riotErrorMessage(lastError)
-		: `Después de ${(VERIFICATION.checkDelayMs * VERIFICATION.maxAttempts) / 60_000} minutos todavía veo otro icono en tu cuenta. Revisá que hayas puesto el icono pedido y volvé a intentarlo.`;
+		: `Pasaron ${(VERIFICATION.checkDelayMs * VERIFICATION.maxAttempts) / 60_000} minutos y tu cuenta todavía tiene otro ícono. Revisá que hayas elegido el de la imagen y que el cambio se haya guardado, y volvé a intentarlo desde el panel.`;
 
 	await notifyFailure(challenge, reason);
 }
@@ -111,7 +111,7 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 
 	if (linkedAccount && linkedAccount.discordId !== challenge.discordId) {
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
-		await notifyFailure(challenge, 'Esta cuenta de Riot ya está vinculada a otro usuario de Discord.');
+		await notifyFailure(challenge, 'Esa cuenta de Riot ya está vinculada a otra persona de Discord. Si es tuya, pedile a un administrador que la desvincule.');
 		return;
 	}
 
@@ -123,7 +123,7 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
 		await notifyFailure(
 			challenge,
-			`Ya tenés vinculada la cuenta **${existingAccount.gameName}#${existingAccount.tagLine}**. Usá \`/unlink\` si querés cambiarla.`
+			`Ya tenés vinculada la cuenta **${existingAccount.gameName}#${existingAccount.tagLine}**. Si querés cambiarla, usá \`/unlink\` y volvé a verificar.`
 		);
 		return;
 	}
@@ -218,7 +218,7 @@ async function sendToUser(challenge: VerificationChallenge, message: ReturnType<
 		const fallback = await channel.send({
 			...noticeMessage(
 				'warning',
-				`<@${challenge.discordId}> terminó tu verificación, pero no pude enviarte el resultado por mensaje directo. Revisá tus roles o usá \`/profile\`; si no quedó vinculada, repetí el proceso desde este panel.`
+				`<@${challenge.discordId}> terminé de revisar tu verificación, pero no pude escribirte por mensaje directo (parece que los tenés cerrados). Mirá si ya tenés tus roles o probá \`/profile\`; si no quedó vinculada, repetí el proceso desde este panel.`
 			),
 			allowedMentions: { users: [challenge.discordId] }
 		});

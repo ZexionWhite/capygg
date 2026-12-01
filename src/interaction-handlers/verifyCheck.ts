@@ -22,7 +22,9 @@ export class VerifyCheckHandler extends InteractionHandler {
 			const challengeId = typeof parsedData === 'number' ? parsedData : NaN;
 			const challenge = await this.container.prisma.verificationChallenge.findUnique({ where: { id: challengeId } });
 			if (!challenge || challenge.discordId !== interaction.user.id || challenge.guildId !== interaction.guildId) {
-				return interaction.editReply(noticeMessage('error', 'Este desafío de verificación no existe o no te pertenece.'));
+				return interaction.editReply(
+					noticeMessage('error', 'No encontré esta verificación. Si ya la cancelaste o venció, empezá de nuevo desde el panel.')
+				);
 			}
 
 			const firstCheckAt = challenge.nextCheckAt ?? new Date(Date.now() + VERIFICATION.checkDelayMs);
@@ -36,7 +38,9 @@ export class VerifyCheckHandler extends InteractionHandler {
 
 			if (challenge.expiresAt.getTime() <= Date.now()) {
 				await this.container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
-				return interaction.editReply(noticeMessage('warning', 'El desafío expiró. Iniciá la verificación nuevamente desde el panel.'));
+				return interaction.editReply(
+					noticeMessage('warning', 'Pasó el tiempo y la verificación venció. Empezá de nuevo desde el panel cuando quieras.', 'Verificación vencida')
+				);
 			}
 
 			const startedAt = new Date();
@@ -51,7 +55,7 @@ export class VerifyCheckHandler extends InteractionHandler {
 			);
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude iniciar la comprobación. Intentá nuevamente en unos minutos.'));
+			return interaction.editReply(noticeMessage('error', 'No pude arrancar la revisión. Probá de nuevo en unos minutos.'));
 		}
 	}
 }

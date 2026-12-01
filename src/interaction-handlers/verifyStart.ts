@@ -1,7 +1,7 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { InteractionHandler, InteractionHandlerTypes } from '@sapphire/framework';
-import { ActionRowBuilder, ButtonInteraction, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
-import { FORM_FIELD_IDS, INTERACTION_IDS } from '../lib/constants.js';
+import { ButtonInteraction, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { FORM_FIELD_IDS, INTERACTION_IDS, REGION_NAMES } from '../lib/constants.js';
 import { buildAlreadyLinkedMessage, buildVerificationInProgressMessage } from '../lib/embeds/verification.js';
 import { ephemeralNoticeMessage, ephemeralV2 } from '../lib/ui.js';
 
@@ -23,33 +23,54 @@ export class VerifyStartHandler extends InteractionHandler {
 			const inProgress = await this.container.prisma.verificationChallenge.findFirst({
 				where: { discordId: interaction.user.id, startedAt: { not: null } }
 			});
-			if (inProgress) return interaction.reply(ephemeralV2(buildVerificationInProgressMessage()));
+			if (inProgress) return interaction.reply(ephemeralV2(buildVerificationInProgressMessage(inProgress.id)));
 
-			const modal = new ModalBuilder().setCustomId(INTERACTION_IDS.verifyAccountModal).setTitle('Verificar cuenta de Riot');
 			const riotId = new TextInputBuilder()
 				.setCustomId(FORM_FIELD_IDS.riotId)
-				.setLabel('Riot ID (Nombre#TAG)')
-				.setPlaceholder('Ejemplo#LAS')
+				.setPlaceholder('Capybara#LAS')
 				.setStyle(TextInputStyle.Short)
 				.setRequired(true)
 				.setMaxLength(22);
-			const region = new TextInputBuilder()
-				.setCustomId(FORM_FIELD_IDS.region)
-				.setLabel('Región')
-				.setPlaceholder('LAS, LAN, BR, NA, EUW, EUNE, KR, JP, OCE o TR')
-				.setStyle(TextInputStyle.Short)
-				.setRequired(true)
-				.setMaxLength(4);
 
-			modal.addComponents(
-				new ActionRowBuilder<TextInputBuilder>().addComponents(riotId),
-				new ActionRowBuilder<TextInputBuilder>().addComponents(region)
-			);
+			const region = new StringSelectMenuBuilder()
+				.setCustomId(FORM_FIELD_IDS.region)
+				.setPlaceholder('Elegí tu región')
+				.setRequired(true)
+				.addOptions(Object.entries(REGION_NAMES).map(([value, name]) => ({ label: value, description: name, value })));
+
+			const queues = new StringSelectMenuBuilder()
+				.setCustomId(FORM_FIELD_IDS.queues)
+				.setPlaceholder('Elegí las que quieras')
+				.setRequired(false)
+				.setMinValues(0)
+				.setMaxValues(4)
+				.addOptions(
+					{ label: 'SoloQ', value: 'SOLO' },
+					{ label: 'Flex', value: 'FLEX' },
+					{ label: 'Normals', value: 'NORMALS' },
+					{ label: 'ARAM (incluye Mayhem)', value: 'ARAM' }
+				);
+
+			const modal = new ModalBuilder()
+				.setCustomId(INTERACTION_IDS.verifyAccountModal)
+				.setTitle('Vinculá tu cuenta de Riot')
+				.addLabelComponents(
+					new LabelBuilder()
+						.setLabel('Tu Riot ID')
+						.setDescription('Nombre y tag separados por #. Lo ves en tu perfil del cliente.')
+						.setTextInputComponent(riotId),
+					new LabelBuilder().setLabel('Tu región').setDescription('La región donde jugás.').setStringSelectMenuComponent(region),
+					new LabelBuilder()
+						.setLabel('¿Qué cola(s) jugás?')
+						.setDescription('Opcional. Con esto te damos tus roles de cola.')
+						.setStringSelectMenuComponent(queues)
+				);
+
 			return interaction.showModal(modal);
 		} catch (error) {
 			this.container.logger.error(error);
 			if (!interaction.replied && !interaction.deferred) {
-				return interaction.reply(ephemeralNoticeMessage('error', 'No pude iniciar la verificación. Intentá nuevamente.'));
+				return interaction.reply(ephemeralNoticeMessage('error', 'No pude abrir la verificación. Probá de nuevo en unos segundos.'));
 			}
 			return;
 		}

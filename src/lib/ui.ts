@@ -13,20 +13,14 @@ import {
 import { INTERACTION_IDS } from './constants.js';
 import { dataDragonVersion, knownDataDragonVersion } from './ddragon.js';
 
-export const COLORS = {
-	primary: 0x5865f2,
-	success: 0x57f287,
-	warning: 0xf1c40f,
-	danger: 0xed4245
-} as const;
-
 export type NoticeKind = 'success' | 'error' | 'warning' | 'info';
 
-const NOTICE_STYLES: Record<NoticeKind, { color: number; icon: string }> = {
-	success: { color: COLORS.success, icon: '✅' },
-	error: { color: COLORS.danger, icon: '❌' },
-	warning: { color: COLORS.warning, icon: '⚠️' },
-	info: { color: COLORS.primary, icon: 'ℹ️' }
+/** Ícono sutil al inicio de cada aviso. No hay colores de acento: todas las tarjetas son neutras. */
+const NOTICE_ICONS: Record<NoticeKind, string> = {
+	success: '✅',
+	error: '❌',
+	warning: '⚠️',
+	info: 'ℹ️'
 };
 
 /** Mensaje Components V2 público (para canales y DMs). */
@@ -43,12 +37,19 @@ export function text(content: string): TextDisplayBuilder {
 	return new TextDisplayBuilder().setContent(content);
 }
 
+/** Línea fina que separa secciones. */
 export function divider(): SeparatorBuilder {
 	return new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 }
 
-export function container(color: number): ContainerBuilder {
-	return new ContainerBuilder().setAccentColor(color);
+/** Espacio en blanco sin línea, para dar aire entre bloques. */
+export function spacer(): SeparatorBuilder {
+	return new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small);
+}
+
+/** Tarjeta neutra: sin barra de color a un costado. */
+export function card(): ContainerBuilder {
+	return new ContainerBuilder();
 }
 
 export function profileIconUrl(iconId: number): string {
@@ -67,8 +68,8 @@ export function unixTime(date: Date): number {
 }
 
 export function noticeContainer(kind: NoticeKind, content: string, title?: string): ContainerBuilder {
-	const { color, icon } = NOTICE_STYLES[kind];
-	return container(color).addTextDisplayComponents(text(title ? `### ${icon} ${title}\n${content}` : `${icon} ${content}`));
+	const icon = NOTICE_ICONS[kind];
+	return card().addTextDisplayComponents(text(title ? `**${icon} ${title}**\n${content}` : `${icon} ${content}`));
 }
 
 export function noticeMessage(kind: NoticeKind, content: string, title?: string) {
@@ -79,12 +80,12 @@ export function ephemeralNoticeMessage(kind: NoticeKind, content: string, title?
 	return ephemeralV2(noticeContainer(kind, content, title));
 }
 
-/** Botón "Reportar error" para mensajes enviados por DM (lleva el ID del servidor). */
+/** Botón "Reportar un problema" para mensajes enviados por DM (lleva el ID del servidor). */
 export function reportButtonRow(guildId: string): ActionRowBuilder<ButtonBuilder> {
 	return new ActionRowBuilder<ButtonBuilder>().addComponents(
 		new ButtonBuilder()
 			.setCustomId(`${INTERACTION_IDS.verifyReportDmPrefix}${guildId}`)
-			.setLabel('Reportar un error')
+			.setLabel('Reportar un problema')
 			.setStyle(ButtonStyle.Secondary)
 	);
 }

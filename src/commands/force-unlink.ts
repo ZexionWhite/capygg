@@ -7,7 +7,7 @@ import { noticeMessage } from '../lib/ui.js';
 import { removeManagedPlayerRoles } from '../lib/roles.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Force unlink a member League of Legends account',
+	description: 'Desvincula la cuenta de LoL de un miembro',
 	requiredUserPermissions: PermissionFlagsBits.Administrator
 })
 export class ForceUnlinkCommand extends Command {
@@ -31,19 +31,19 @@ export class ForceUnlinkCommand extends Command {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		try {
-			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 			const user = interaction.options.getUser('usuario', true);
 			let member: GuildMember;
 			try {
 				member = await interaction.guild.members.fetch(user.id);
 			} catch (error) {
 				this.container.logger.error(error);
-				return interaction.editReply(noticeMessage('error', 'No pude encontrar ese miembro dentro del servidor.'));
+				return interaction.editReply(noticeMessage('error', 'No encontré a ese miembro en el servidor.'));
 			}
-			if (!member) return interaction.editReply(noticeMessage('error', 'El usuario seleccionado no pertenece a este servidor.'));
+			if (!member) return interaction.editReply(noticeMessage('error', 'Esa persona no está en este servidor.'));
 
 			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: user.id } });
-			if (!account) return interaction.editReply(noticeMessage('warning', 'Ese usuario no tiene una cuenta de League of Legends vinculada.'));
+			if (!account) return interaction.editReply(noticeMessage('info', 'Ese miembro no tiene ninguna cuenta vinculada.'));
 
 			await this.container.prisma.$transaction([
 				this.container.prisma.riotAccount.delete({ where: { puuid: account.puuid } }),
@@ -52,22 +52,20 @@ export class ForceUnlinkCommand extends Command {
 
 			const guild = interaction.guild;
 			const roleRemoved = await this.removeStoredRole(guild.id, guild, member, account.region);
-			const eloRolesRemoved = await Promise.all(
+			await Promise.all(
 				Object.keys(ELO_TIERS)
 					.filter(isEloTier)
 					.map((tier) => this.removeStoredRole(guild.id, guild, member, tier))
 			);
-			const eloRoleCount = eloRolesRemoved.filter(Boolean).length;
 			await removeManagedPlayerRoles(guild, member);
 			await this.container.prisma.playerGuildPreference.deleteMany({ where: { guildId: guild.id, discordId: user.id } });
 
-			const lines = [`Se desvinculó **${account.gameName}#${account.tagLine}** de ${user}.`];
-			if (!roleRemoved) lines.push('**Rol de región:** no se encontró o no se pudo quitar.');
-			lines.push(`**Roles de elo:** se quitaron ${eloRoleCount} rol${eloRoleCount === 1 ? '' : 'es'}.`);
-			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta desvinculada por un administrador'));
+			const lines = [`Listo, desvinculé **${account.gameName}#${account.tagLine}** de ${user} y le saqué los roles del bot.`];
+			if (!roleRemoved) lines.push('-# No pude quitarle el rol de región. Revisá mis permisos o sacalo a mano.');
+			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta desvinculada'));
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude forzar la desvinculación. Revisá los permisos y los logs.'));
+			return interaction.editReply(noticeMessage('error', 'No pude desvincular la cuenta. Revisá mis permisos y probá de nuevo; si sigue fallando, mirá los logs.'));
 		}
 	}
 

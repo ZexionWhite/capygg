@@ -5,7 +5,7 @@ import { migrateLegacyRoleKeys, roleDefinitions, syncGuildRole, type RoleSyncOut
 import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Create, reuse or update the roles required by the bot',
+	description: 'Crea o actualiza los roles que usa el bot',
 	requiredUserPermissions: PermissionFlagsBits.Administrator
 })
 export class SetupCommand extends Command {
@@ -22,13 +22,13 @@ export class SetupCommand extends Command {
 
 		const guild = interaction.guild;
 		if (!guild) {
-			return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 		}
 
 		const botMember = guild.members.me;
 		if (!botMember?.permissions.has(PermissionFlagsBits.ManageRoles)) {
 			return interaction.editReply(
-				noticeMessage('error', 'No puedo ejecutar la configuración porque me falta el permiso **Gestionar roles**.')
+				noticeMessage('warning', 'Me falta el permiso **Gestionar roles** para poder configurar el servidor. Activalo en mi rol y volvé a correr `/setup`.', 'Falta un permiso')
 			);
 		}
 
@@ -53,14 +53,14 @@ export class SetupCommand extends Command {
 				}
 			}
 
-			const summary = `Se crearon **${counts.created}** roles, se actualizaron **${counts.updated}** y se reutilizaron **${counts.reused}**.`;
+			const summary = `Roles creados: **${counts.created}** · actualizados: **${counts.updated}** · ya estaban listos: **${counts.reused}**.`;
 
 			if (failed.length > 0) {
 				return interaction.editReply(
 					noticeMessage(
 						'warning',
-						`${summary}\nNo pude procesar: ${failed.map((name) => `**${name}**`).join(', ')}.\nRevisá que el rol del bot esté **por encima** de esos roles y tenga el permiso **Gestionar roles**.`,
-						'Configuración incompleta'
+						`${summary}\nNo pude con: ${failed.map((name) => `**${name}**`).join(', ')}.\nRevisá que mi rol esté **por encima** de esos roles en la lista del servidor y que tenga **Gestionar roles**.`,
+						'Quedaron roles sin configurar'
 					)
 				);
 			}
@@ -68,14 +68,14 @@ export class SetupCommand extends Command {
 			return interaction.editReply(
 				noticeMessage(
 					'success',
-					`${summary}\nSiguiente paso: usá \`/set-verify-channel\` para publicar el panel de verificación.`,
-					'Configuración completada'
+					`${summary}\n\n**Siguiente paso:** usá \`/set-verify-channel\` para publicar el panel de verificación.`,
+					'Servidor configurado'
 				)
 			);
 		} catch (error) {
 			this.container.logger.error(error);
 			return interaction.editReply(
-				noticeMessage('error', 'No pude completar la configuración. Revisá los permisos del bot y los logs para más detalles.')
+				noticeMessage('error', 'No pude terminar la configuración. Revisá mis permisos y probá de nuevo; si sigue fallando, mirá los logs.')
 			);
 		}
 	}

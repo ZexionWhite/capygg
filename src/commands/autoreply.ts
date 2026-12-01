@@ -5,7 +5,7 @@ import { setAutoReplyEnabled } from '../lib/autoreply/state.js';
 import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Turn the bot automatic replies on or off in this server',
+	description: 'Activa o desactiva mis respuestas automáticas',
 	requiredUserPermissions: PermissionFlagsBits.Administrator
 })
 export class AutoReplyCommand extends Command {
@@ -33,7 +33,7 @@ export class AutoReplyCommand extends Command {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		const guild = interaction.guild;
-		if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+		if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 
 		const enable = interaction.options.getString('estado', true) === 'enable';
 
@@ -47,21 +47,22 @@ export class AutoReplyCommand extends Command {
 				return interaction.editReply(
 					noticeMessage(
 						'error',
-						'A la base de datos le falta aplicar una migración. Quien administre el bot tiene que correr `npx prisma migrate deploy` y reiniciarlo.'
+						'Falta aplicar una migración en la base de datos. Quien administre el bot tiene que correr `npx prisma migrate deploy` y reiniciarlo.'
 					)
 				);
 			}
 
-			return interaction.editReply(noticeMessage('error', 'No pude guardar el cambio. Intentá de nuevo en un rato.'));
+			return interaction.editReply(noticeMessage('error', 'No pude guardar el cambio. Probá de nuevo en un rato.'));
 		}
 
 		return interaction.editReply(
 			enable
 				? noticeMessage(
 						'success',
-						'Listo, **las respuestas automáticas están activadas**. De vez en cuando voy a meterme en la charla: bromas, memes y algún que otro comentario sassy. Para apagarlo usá `/autoreply estado:Desactivar`.'
+						'De vez en cuando me voy a meter en la charla con bromas, memes y algún que otro comentario sassy. Para apagarlas: `/autoreply estado:Desactivar`.',
+						'Respuestas automáticas activadas'
 					)
-				: noticeMessage('success', 'Listo, **las respuestas automáticas están desactivadas**. Me quedo calladito.')
+				: noticeMessage('success', 'Me quedo calladito.', 'Respuestas automáticas desactivadas')
 		);
 	}
 }

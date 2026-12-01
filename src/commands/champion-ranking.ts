@@ -17,7 +17,7 @@ function parseMode(value: string | null): ChampionBoardMode {
 }
 
 @ApplyOptions<Command.Options>({
-	description: 'Show the best players of a champion in this server'
+	description: 'Mirá a los mejores jugadores de un campeón del servidor'
 })
 export class ChampionRankingCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {
@@ -60,7 +60,7 @@ export class ChampionRankingCommand extends Command {
 
 		try {
 			const guild = interaction.guild;
-			if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 
 			const championId = Number(interaction.options.getString('campeon', true));
 			const catalogEntry = Number.isSafeInteger(championId) && championId > 0 ? await getChampionById(championId) : null;
@@ -101,7 +101,7 @@ export class ChampionRankingCommand extends Command {
 			collector.on('collect', async (button) => {
 				try {
 					if (button.user.id !== interaction.user.id) {
-						await button.reply(ephemeralNoticeMessage('warning', 'Solo quien ejecutó el comando puede cambiar de página.'));
+						await button.reply(ephemeralNoticeMessage('info', 'Estos botones son de quien pidió el ranking. Corré `/champion-ranking` para ver el tuyo.'));
 						return;
 					}
 
@@ -132,7 +132,7 @@ export class ChampionRankingCommand extends Command {
 			return message;
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude generar el ranking. Intentá nuevamente más tarde.'));
+			return interaction.editReply(noticeMessage('error', 'No pude armar el ranking. Probá de nuevo en un rato.'));
 		}
 	}
 

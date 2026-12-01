@@ -9,7 +9,7 @@ import { noticeMessage } from '../lib/ui.js';
 
 const log = createLogger('profile');
 
-@ApplyOptions<Command.Options>({ description: 'Show a League of Legends profile' })
+@ApplyOptions<Command.Options>({ description: 'Mirá tu perfil de League of Legends o el de otro miembro' })
 export class ProfileCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {
 		registry.registerChatInputCommand({
@@ -25,8 +25,17 @@ export class ProfileCommand extends Command {
 		try {
 			const target = interaction.options.getUser('usuario') ?? interaction.user;
 			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: target.id } });
-			if (!account) return interaction.editReply(noticeMessage('warning', `${target} no tiene una cuenta de League of Legends vinculada.`));
-			if (!isRegion(account.region)) return interaction.editReply(noticeMessage('error', 'La cuenta vinculada tiene una región inválida.'));
+			if (!account) {
+				return interaction.editReply(
+					noticeMessage(
+						'info',
+						target.id === interaction.user.id
+							? 'Todavía no vinculaste tu cuenta. Hacelo desde el panel de verificación y después volvé a probar.'
+							: `${target} todavía no vinculó su cuenta de League of Legends.`
+					)
+				);
+			}
+			if (!isRegion(account.region)) return interaction.editReply(noticeMessage('error', 'La región de esa cuenta no es válida. Desvinculala con `/unlink` y volvé a verificarla.'));
 
 			const startedAt = Date.now();
 			const data = await loadProfileData(account, { region: account.region, guildId: interaction.guildId, displayName: target.globalName ?? target.username });
@@ -38,7 +47,7 @@ export class ProfileCommand extends Command {
 		} catch (error) {
 			this.container.logger.error(error);
 			return interaction.editReply(
-				noticeMessage('error', 'No pude generar el perfil. Puede que todavía no haya datos sincronizados; probá de nuevo cuando termine la sincronización inicial.')
+				noticeMessage('error', 'No pude armar el perfil. Si vinculaste tu cuenta hace poco, puede que todavía estén sincronizándose tus datos: probá de nuevo en unos minutos.')
 			);
 		}
 	}

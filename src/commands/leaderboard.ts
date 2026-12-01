@@ -16,7 +16,7 @@ function parseQueue(value: string | null): LeaderboardQueue {
 }
 
 @ApplyOptions<Command.Options>({
-	description: 'Show the ranked leaderboard of linked members'
+	description: 'Mirá el ranking de los miembros del servidor'
 })
 export class LeaderboardCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {
@@ -44,17 +44,17 @@ export class LeaderboardCommand extends Command {
 
 		try {
 			const guild = interaction.guild;
-			if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 
 			const queue = parseQueue(interaction.options.getString('cola'));
 			const label = QUEUE_LABELS[queue];
 
 			const snapshot = await loadStandings(guild, queue);
-			if (snapshot.totalAccounts === 0) return interaction.editReply(noticeMessage('info', 'Todavía no hay cuentas vinculadas en este servidor.'));
+			if (snapshot.totalAccounts === 0) return interaction.editReply(noticeMessage('info', 'Todavía no hay cuentas vinculadas en este servidor. Cuando alguien verifique la suya, va a aparecer acá.'));
 
 			if (snapshot.standings.length === 0) {
 				if (snapshot.failed > 0) {
-					return interaction.editReply(noticeMessage('warning', `No pude consultar **${label}** en Riot en este momento. Probá de nuevo en un rato.`));
+					return interaction.editReply(noticeMessage('warning', `Ahora no puedo consultar **${label}** en Riot. Probá de nuevo en un rato.`));
 				}
 				return interaction.editReply(noticeMessage('info', `Nadie en este servidor tiene rango en **${label}** todavía.`));
 			}
@@ -91,7 +91,7 @@ export class LeaderboardCommand extends Command {
 			collector.on('collect', async (button) => {
 				try {
 					if (button.user.id !== interaction.user.id) {
-						await button.reply(ephemeralNoticeMessage('warning', 'Solo quien ejecutó el comando puede cambiar de página.'));
+						await button.reply(ephemeralNoticeMessage('info', 'Estos botones son de quien pidió el ranking. Corré `/leaderboard` para ver el tuyo.'));
 						return;
 					}
 
@@ -122,7 +122,7 @@ export class LeaderboardCommand extends Command {
 			return message;
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude generar el ranking. Intentá nuevamente más tarde.'));
+			return interaction.editReply(noticeMessage('error', 'No pude armar el ranking. Probá de nuevo en un rato.'));
 		}
 	}
 
@@ -131,18 +131,20 @@ export class LeaderboardCommand extends Command {
 			new ButtonBuilder()
 				.setCustomId(PREVIOUS_BUTTON_ID)
 				.setLabel('Anterior')
+				.setEmoji('◀️')
 				.setStyle(ButtonStyle.Secondary)
 				.setDisabled(disabled || page === 0)
 		);
 
 		if (hasSelf) {
-			row.addComponents(new ButtonBuilder().setCustomId(SELF_BUTTON_ID).setLabel('Mi posición').setStyle(ButtonStyle.Primary).setDisabled(disabled));
+			row.addComponents(new ButtonBuilder().setCustomId(SELF_BUTTON_ID).setLabel('Mi posición').setEmoji('📍').setStyle(ButtonStyle.Primary).setDisabled(disabled));
 		}
 
 		row.addComponents(
 			new ButtonBuilder()
 				.setCustomId(NEXT_BUTTON_ID)
 				.setLabel('Siguiente')
+				.setEmoji('▶️')
 				.setStyle(ButtonStyle.Secondary)
 				.setDisabled(disabled || page === totalPages - 1)
 		);

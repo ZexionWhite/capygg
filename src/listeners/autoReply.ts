@@ -2,8 +2,11 @@ import { ApplyOptions } from '@sapphire/decorators';
 import { Events, Listener } from '@sapphire/framework';
 import {
 	AttachmentBuilder,
-	EmbedBuilder,
+	MediaGalleryBuilder,
+	MediaGalleryItemBuilder,
+	MessageFlags,
 	PermissionFlagsBits,
+	TextDisplayBuilder,
 	type Message
 } from 'discord.js';
 import { AUTOREPLY } from '../lib/autoreply/config.js';
@@ -230,14 +233,24 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 				wait + Math.random() * 500
 			));
 
+			// Las imágenes por URL van en un mensaje Components V2 (sin la barra de color de los embeds).
+			const body = media?.type === 'url'
+				? {
+					components: [
+						...(text ? [new TextDisplayBuilder().setContent(text)] : []),
+						new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(media.url))
+					],
+					flags: MessageFlags.IsComponentsV2 as const
+				}
+				: {
+					content: text ?? undefined,
+					files: media?.type === 'file'
+						? [new AttachmentBuilder(media.path, { name: media.name })]
+						: undefined
+				};
+
 			await message.reply({
-				content: text ?? undefined,
-				files: media?.type === 'file'
-					? [new AttachmentBuilder(media.path, { name: media.name })]
-					: undefined,
-				embeds: media?.type === 'url'
-					? [new EmbedBuilder().setImage(media.url).setColor(0x7b5cff)]
-					: undefined,
+				...body,
 				allowedMentions: { parse: [], repliedUser: false },
 				failIfNotExists: false
 			});

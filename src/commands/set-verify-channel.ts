@@ -14,7 +14,7 @@ import { buildVerificationPanel } from '../lib/embeds/verification.js';
 import { noticeMessage, v2 } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Configure the account verification channel',
+	description: 'Publica el panel de verificación en un canal',
 	requiredUserPermissions: PermissionFlagsBits.Administrator
 })
 export class SetVerifyChannelCommand extends Command {
@@ -50,22 +50,22 @@ export class SetVerifyChannelCommand extends Command {
 		const reportChannel = interaction.options.getChannel('canal_reportes');
 
 		if (!guild || verifyChannel.type !== ChannelType.GuildText || !(verifyChannel instanceof TextChannel)) {
-			return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse en un servidor y requiere un canal de texto.'));
+			return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor y necesita un canal de texto.'));
 		}
 
 		if (reportChannel && (reportChannel.type !== ChannelType.GuildText || !(reportChannel instanceof TextChannel))) {
-			return interaction.editReply(noticeMessage('error', 'El canal de reportes debe ser un canal de texto.'));
+			return interaction.editReply(noticeMessage('error', 'El canal de reportes tiene que ser un canal de texto.'));
 		}
 
 		const botMember = guild.members.me;
-		if (!botMember) return interaction.editReply(noticeMessage('error', 'No pude encontrar mi miembro dentro de este servidor.'));
+		if (!botMember) return interaction.editReply(noticeMessage('error', 'No pude encontrarme dentro de este servidor. Probá de nuevo en un momento.'));
 
 		const verifyPermissionError = this.getChannelPermissionError(verifyChannel, botMember);
 		if (verifyPermissionError) return interaction.editReply(noticeMessage('error', verifyPermissionError));
 
 		if (reportChannel) {
 			const reportPermissionError = this.getChannelPermissionError(reportChannel, botMember);
-			if (reportPermissionError) return interaction.editReply(noticeMessage('error', `Canal de reportes: ${reportPermissionError}`));
+			if (reportPermissionError) return interaction.editReply(noticeMessage('error', `En el canal de reportes: ${reportPermissionError[0]?.toLowerCase()}${reportPermissionError.slice(1)}`));
 		}
 
 		try {
@@ -105,21 +105,24 @@ export class SetVerifyChannelCommand extends Command {
 				}
 			});
 
-			const reportLine = reportChannel ? `\nLos reportes llegarán a ${reportChannel}.` : '';
-			return interaction.editReply(
-				noticeMessage('success', `El panel de verificación quedó publicado en ${verifyChannel}.${reportLine}`, 'Panel publicado')
-			);
+			const hasReportChannel = Boolean(reportChannel ?? existingGuild?.reportChannelId);
+			const reportLine = reportChannel
+				? `\nLos reportes van a llegar a ${reportChannel}.`
+				: hasReportChannel
+					? ''
+					: '\n-# Todavía no elegiste un canal de reportes. Volvé a correr este comando con la opción `canal_reportes` para recibirlos.';
+			return interaction.editReply(noticeMessage('success', `Ya está el panel de verificación en ${verifyChannel}.${reportLine}`, 'Panel publicado'));
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude publicar el panel de verificación. Revisá los permisos y los logs.'));
+			return interaction.editReply(noticeMessage('error', 'No pude publicar el panel. Revisá mis permisos en el canal y probá de nuevo; si sigue fallando, mirá los logs.'));
 		}
 	}
 
 	private getChannelPermissionError(channel: TextChannel, botMember: GuildMember): string | null {
 		const permissions = channel.permissionsFor(botMember);
-		if (!permissions?.has(PermissionFlagsBits.ViewChannel)) return 'No tengo permiso para ver ese canal.';
-		if (!permissions.has(PermissionFlagsBits.SendMessages)) return 'No tengo permiso para enviar mensajes.';
-		if (!permissions.has(PermissionFlagsBits.EmbedLinks)) return 'No tengo permiso para insertar enlaces/embeds.';
+		if (!permissions?.has(PermissionFlagsBits.ViewChannel)) return 'Necesito permiso para **ver** ese canal.';
+		if (!permissions.has(PermissionFlagsBits.SendMessages)) return 'Necesito permiso para **enviar mensajes** en ese canal.';
+		if (!permissions.has(PermissionFlagsBits.EmbedLinks)) return 'Necesito permiso para **insertar enlaces** en ese canal.';
 		return null;
 	}
 
