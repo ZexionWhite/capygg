@@ -18,6 +18,7 @@ const QUEUE_LABELS: Readonly<Record<number, string>> = {
 	1300: 'Nexus Blitz',
 	1400: 'Ultimate Spellbook',
 	1700: 'Arena',
+	1710: 'Arena',
 	1900: 'Pick URF',
 	2400: 'ARAM Mayhem'
 };

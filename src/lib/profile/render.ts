@@ -3,7 +3,7 @@ import { ELO_TIERS } from '../constants.js';
 import { championDisplayNames, summonerSpellFiles } from '../ddragon.js';
 import { bundledFontFiles, dataDragonVersion, ddragonUrls, localImage, positionIconPath, rankEmblemPath, remoteImage, remoteImageAny } from './assets.js';
 import { nextId, vectorIcon, type IconName } from './icons.js';
-import { formatClock, formatRelativeTime, type ProfileDistinction, type ProfilePosition, type StreakType } from './stats.js';
+import { ARENA_TEAMS, formatClock, formatRelativeTime, type ProfileDistinction, type ProfilePosition, type StreakType } from './stats.js';
 
 /* -------------------------------------------------------------------------- */
 /*  Datos que recibe el render                                                 */
@@ -44,6 +44,8 @@ export interface ProfileMatchRow {
 	/** 0..1 */
 	killParticipation: number | null;
 	tag: 'MVP' | 'ACE' | null;
+	/** Solo en partidas de Arena: puesto final (1 a 8) o `null` si Riot no lo informó. */
+	arena?: { placement: number | null };
 }
 
 export interface ProfileChampionStat {
@@ -607,9 +609,12 @@ function historyCard(ctx: Ctx, data: ProfileRenderData): { svg: string; bottom: 
 
 function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 	const out: string[] = [];
-	const tone = match.remake ? 'neutral' : match.win ? 'win' : 'loss';
+	// En Arena el resultado depende del puesto: los 4 mejores equipos ganan.
+	const placement = match.arena?.placement ?? null;
+	const won = placement !== null ? placement <= ARENA_TEAMS / 2 : match.win;
+	const tone = match.remake ? 'neutral' : won ? 'win' : 'loss';
 	const accent = tone === 'win' ? C.win : tone === 'loss' ? C.loss : C.neutral;
-	const label = tone === 'win' ? 'VICTORIA' : tone === 'loss' ? 'DERROTA' : 'REMAKE';
+	const label = match.remake ? 'REMAKE' : placement !== null ? `${placement}º PUESTO` : tone === 'win' ? 'VICTORIA' : 'DERROTA';
 	const labelColor = tone === 'win' ? C.winText : tone === 'loss' ? C.lossText : C.muted;
 	const border = tone === 'win' ? C.winBorder : tone === 'loss' ? C.lossBorder : C.panelBorder;
 	const gradient = nextId('row');
@@ -644,7 +649,7 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 	// KDA
 	const ratio = ((match.kills + match.assists) / Math.max(1, match.deaths)).toFixed(1);
 	out.push(text(384, y + 45, `${match.kills} / ${match.deaths} / ${match.assists}`, { font: 'rajdhani', size: 26, weight: 700, fill: C.strong }));
-	out.push(text(384, y + 69, `${ratio} KDA${match.cs !== null ? ` · ${match.cs} CS` : ''}`, { size: 14.5, fill: '#9aa0b8' }));
+	out.push(text(384, y + 69, `${ratio} KDA${match.cs !== null && !match.arena ? ` · ${match.cs} CS` : ''}`, { size: 14.5, fill: '#9aa0b8' }));
 
 	// Items (hasta 6) y trinket en su lugar fijo, así quedan alineados entre filas
 	match.items.slice(0, 6).forEach((item, index) => {
@@ -657,8 +662,10 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 		out.push(`<circle cx="770.5" cy="${y + 47.5}" r="16" fill="none" stroke="#3a3f58"/>`);
 	}
 
-	// Equipos
-	if (match.teams) {
+	// Equipos (o puesto final en Arena)
+	if (match.arena) {
+		out.push(arenaPanel(placement, y, labelColor, accent));
+	} else if (match.teams) {
 		out.push(line(802, y + 14, 802, y + 80, '#23262f'));
 		out.push(teamGrid(ctx, match.teams.ally, 812, y));
 		out.push(text(924, y + 53, 'vs', { size: 14, weight: 500, fill: '#8a90a6', anchor: 'middle' }));
@@ -679,6 +686,30 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 		out.push(text(center, y + 74, match.tag, { size: 12.5, weight: 700, fill: gold ? '#f2c24f' : '#bba9ff', anchor: 'middle', spacing: 0.4 }));
 	}
 
+	return out.join('');
+}
+
+/** Panel de Arena: en lugar de los dos equipos de 5, muestra el puesto final entre los 8 duos. */
+function arenaPanel(placement: number | null, y: number, labelColor: string, accent: string): string {
+	const out: string[] = [line(802, y + 14, 802, y + 80, '#23262f')];
+
+	if (placement === null) {
+		out.push(text(980, y + 53, 'Puesto no disponible', { size: 14.5, fill: C.faint, anchor: 'middle' }));
+		return out.join('');
+	}
+
+	const top = placement <= ARENA_TEAMS / 2;
+	out.push(text(850, y + 59, `${placement}º`, { font: 'rajdhani', size: 42, weight: 700, fill: labelColor, anchor: 'middle' }));
+	out.push(text(896, y + 34, 'PUESTO FINAL', { size: 12.5, weight: 500, fill: C.faint, spacing: 1.4 }));
+
+	// Una barra por equipo: la propia se ilumina y hay un corte entre el top 4 y el resto.
+	for (let index = 0; index < ARENA_TEAMS; index++) {
+		const x = 896 + index * 29 + (index >= ARENA_TEAMS / 2 ? 10 : 0);
+		const own = index === placement - 1;
+		out.push(`<rect x="${x}" y="${y + 42}" width="23" height="10" rx="3" fill="${own ? accent : '#20232f'}"/>`);
+	}
+
+	out.push(text(896, y + 76, `${top ? 'Top 4' : 'Fuera del top 4'} · de ${ARENA_TEAMS} equipos`, { size: 14, fill: C.soft }));
 	return out.join('');
 }
 

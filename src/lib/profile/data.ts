@@ -14,6 +14,7 @@ import {
 	cleanDisplayName,
 	detectMain,
 	detectOtp,
+	isArenaMatch,
 	killParticipation,
 	performanceTag,
 	pickDistinctions,
@@ -87,13 +88,14 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 
 	const matches: ProfileMatchRow[] = shown.map((entry) => {
 		const everyone = participantsByMatch.get(entry.matchId) ?? [];
-		const teams = splitTeams(everyone, puuid);
+		const arena = isArenaMatch(entry.match.queueId, entry.match.gameMode);
+		const teams = arena ? null : splitTeams(everyone, puuid);
 		const items = [entry.item0, entry.item1, entry.item2, entry.item3, entry.item4, entry.item5].filter((item): item is number => typeof item === 'number' && item > 0);
 
 		return {
 			win: entry.win,
 			remake: entry.match.gameDuration < REMAKE_MAX_SECONDS,
-			queueLabel: entry.match.queueLabel,
+			queueLabel: arena ? 'Arena' : entry.match.queueLabel,
 			durationSeconds: entry.match.gameDuration,
 			startedAt: entry.match.gameStartTimestamp,
 			championName: entry.championName,
@@ -101,7 +103,8 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 			kills: entry.kills,
 			deaths: entry.deaths,
 			assists: entry.assists,
-			cs: entry.totalMinionsKilled === null && entry.neutralMinionsKilled === null ? null : (entry.totalMinionsKilled ?? 0) + (entry.neutralMinionsKilled ?? 0),
+			// Arena no tiene minions: se oculta en vez de mostrar "0 CS".
+			cs: arena || (entry.totalMinionsKilled === null && entry.neutralMinionsKilled === null) ? null : (entry.totalMinionsKilled ?? 0) + (entry.neutralMinionsKilled ?? 0),
 			items,
 			trinket: typeof entry.item6 === 'number' && entry.item6 > 0 ? entry.item6 : null,
 			spells: [entry.summoner1Id, entry.summoner2Id].filter((spell): spell is number => typeof spell === 'number' && spell > 0),
@@ -111,8 +114,10 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 						enemy: teams.enemy.map((player) => ({ championName: player.championName, isSelf: false }))
 					}
 				: null,
-			killParticipation: killParticipation(everyone, puuid),
-			tag: performanceTag(everyone, puuid)
+			// En Arena los equipos son duos y los 16 jugadores no se comparan: no hay KP ni MVP/ACE.
+			killParticipation: arena ? null : killParticipation(everyone, puuid),
+			tag: arena ? null : performanceTag(everyone, puuid),
+			...(arena ? { arena: { placement: entry.placement ?? null } } : {})
 		};
 	});
 

@@ -1,6 +1,14 @@
 /** Cálculos puros del perfil (sin base de datos ni Discord), pensados para poder probarse solos. */
 
 export const SR_QUEUE_IDS = [400, 420, 430, 440, 480, 490, 700];
+/** Colas de Arena (2v2v2v2: 16 jugadores en 8 duos, sin líneas ni minions). */
+export const ARENA_QUEUE_IDS: readonly number[] = [1700, 1710];
+export const ARENA_TEAMS = 8;
+
+export function isArenaMatch(queueId: number, gameMode: string): boolean {
+	return ARENA_QUEUE_IDS.includes(queueId) || gameMode === 'CHERRY';
+}
+
 export const REMAKE_MAX_SECONDS = 300;
 
 /** Misma regla que usa la automatización para dar el rol OTP. */
