@@ -1,5 +1,6 @@
 import { container } from '@sapphire/framework';
 import { createLogger } from '../logger.js';
+import { clearGuildBaits } from './conversations.js';
 
 const log = createLogger('autoreply');
 
@@ -41,5 +42,8 @@ export async function setAutoReplyEnabled(guildId: string, enabled: boolean): Pr
 	});
 
 	if (enabled) enabledGuilds.add(guildId);
-	else enabledGuilds.delete(guildId);
+	else {
+		enabledGuilds.delete(guildId);
+		clearGuildBaits(guildId);
+	}
 }

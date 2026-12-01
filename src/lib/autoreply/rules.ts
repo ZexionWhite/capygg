@@ -86,6 +86,9 @@ export const RULES: readonly AutoReplyRule[] = [
 			'inteo',
 			'troll',
 			'trolls',
+			'int',
+			'inting',
+			'gap',
 			'troleo',
 			'trolleando',
 			'ragequit',
@@ -117,7 +120,9 @@ export const RULES: readonly AutoReplyRule[] = [
 		pool: 'lolLag'
 	},
 	{ id: 'lol-jungle', matches: words('jungla', 'jungle', 'jungler', 'jg', 'jg diff', 'junglero', 'cazador'), chance: 0.12, pool: 'lolJungle' },
-	{ id: 'lol-support', matches: words('soporte', 'support', 'supp', 'yuumi'), chance: 0.1, pool: 'lolSupport' },
+	{ id: 'lol-yuumi', matches: words('yuumi apretadita', 'yuumi'), chance: 0.16, pool: 'lolYuumi' },
+	{ id: 'lol-support', matches: words('soporte', 'support', 'supp'), chance: 0.1, pool: 'lolSupport' },
+	{ id: 'lol-femboy', matches: words('femboy', 'femboys', 'pick de femboy'), chance: 0.2, pool: 'lolFemboy' },
 	{ id: 'lol-adc', matches: words('adc', 'adcs', 'tirador', 'bot lane', 'botlane'), chance: 0.1, pool: 'lolAdc' },
 	{
 		id: 'lol-midtop',
@@ -148,7 +153,7 @@ export const RULES: readonly AutoReplyRule[] = [
 				'emerald',
 				'diamond'
 			),
-			all(words('plata', 'oro'), lolContext)
+			any(all(words('plata'), lolContext), all(words('oro'), lolContext))
 		),
 		chance: 0.06,
 		pool: 'lolRanks'
@@ -398,10 +403,25 @@ export const RULES: readonly AutoReplyRule[] = [
 /* ------------------------------ Hablarle al bot ------------------------------ */
 
 /** Palabras que significan "te estoy hablando a vos, bot". */
-export const BOT_NAME = words('capygg', 'capy', 'capibara', 'carpincho', 'carpinchito', 'bot');
+export const BOT_NAME = words('capygg', 'capy', 'capybara', 'capibara', 'carpincho', 'carpinchito', 'bot');
 
 export const ADDRESSED_INSULT = words(
 	'tonto',
+	'puto',
+	'puta',
+	'pelotudo',
+	'pelotuda',
+	'boludo',
+	'boluda',
+	'idiota',
+	'imbecil',
+	'idiota',
+	'imbecil',
+	'gil',
+	'gilipollas',
+	'gilipollas',
+	'gilipollas',
+	'gilipollas',
 	'tonta',
 	'inutil',
 	'basura',
@@ -412,6 +432,7 @@ export const ADDRESSED_INSULT = words(
 	'trucha',
 	'no sirve',
 	'callate',
+	'cerra el orto',
 	'molesto',
 	'pesado',
 	'aburrido',

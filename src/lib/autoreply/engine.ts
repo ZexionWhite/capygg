@@ -74,12 +74,16 @@ export function decide(input: DecideInput): Decision | null {
 			return rng() < chances.insult ? build('addressed', 'addressed-insult', 'addressedInsult', undefined, input, rng) : null;
 		if (ADDRESSED_THANKS.test(text))
 			return rng() < chances.thanks ? build('addressed', 'addressed-thanks', 'addressedThanks', undefined, input, rng) : null;
-		if (text.includes('?'))
-			return rng() < chances.question ? build('addressed', 'addressed-question', 'addressedQuestion', undefined, input, rng) : null;
-		// Si le hablan sin pregunta ni piropo ni insulto, antes de una charla genérica se deja que gane una palabra clave del tema.
+
+		// Primero se busca el tema: una pregunta sobre LoL o programación merece una respuesta contextual,
+		// no una frase genérica solo porque termina en signo de pregunta.
 		const topical = RULES.find((rule) => rule.matches.test(text));
 		if (topical && rng() < Math.max(topical.chance, chances.generic))
 			return build('addressed', topical.id, topical.pool, topical.image, input, rng);
+
+		if (text.includes('?'))
+			return rng() < chances.question ? build('addressed', 'addressed-question', 'addressedQuestion', undefined, input, rng) : null;
+
 		return rng() < chances.generic ? build('addressed', 'addressed-generic', 'addressedGeneric', image, input, rng) : null;
 	}
 
