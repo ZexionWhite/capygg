@@ -74,6 +74,7 @@ function commandsPage(context: HelpContext): string {
 		'### Comandos',
 		'`/profile` — tu perfil de LoL o el de otro miembro: rango, campeones y últimas partidas.',
 		'`/leaderboard` — el ranking del servidor en Solo/Duo, Flex o TFT.',
+		'`/nowlive` — quién del servidor está en partida ahora mismo, o la partida completa de un miembro.',
 		'`/champion-ranking` — los mejores jugadores de un campeón en este servidor.',
 		'`/unlink` — desvincula tu cuenta y te quita los roles.',
 		'`/help` — esta guía.'
