@@ -1,8 +1,11 @@
 import { container } from '@sapphire/framework';
-import type { Guild } from 'discord.js';
+import { AttachmentBuilder, MessageFlags, type Guild, type User } from 'discord.js';
 import type { VerificationChallenge } from '../../generated/prisma/client.js';
 import { QUEUES, VERIFICATION } from '../constants.js';
-import { buildVerificationFailedMessage, buildVerificationSuccessMessage } from '../embeds/verification.js';
+import { renderPlayerCard } from '../cards/player-card.js';
+import { buildVerificationFailedMessage, buildVerificationSuccessCardMessage, buildVerificationSuccessMessage } from '../embeds/verification.js';
+import { loadProfileData } from '../profile/data.js';
+import { cleanDisplayName } from '../profile/stats.js';
 import { riotClient } from '../riot/client.js';
 import { riotErrorMessage } from '../riot/messages.js';
 import { isRegion, normalizeEloTier } from '../types/index.js';
@@ -169,6 +172,28 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 				}
 			: null;
 
+	// El DM de verificación lleva la tarjeta del jugador. Si no se puede dibujar, va el mensaje de texto de siempre.
+	const card = await renderVerificationCard(challenge, region, guild);
+	if (card) {
+		const attachmentName = `verificada-${challenge.discordId}.png`;
+		await sendToUser(challenge, {
+			components: [
+				buildVerificationSuccessCardMessage({
+					guildId: challenge.guildId,
+					guildName: guild?.name ?? 'el servidor',
+					gameName: challenge.gameName,
+					region,
+					roleAssigned,
+					eloRole,
+					attachmentName
+				})
+			],
+			files: [new AttachmentBuilder(card, { name: attachmentName, description: 'Tu tarjeta de jugador' })],
+			flags: MessageFlags.IsComponentsV2
+		});
+		return;
+	}
+
 	await sendToUser(
 		challenge,
 		v2(
@@ -187,6 +212,30 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 	);
 }
 
+const CARD_TIMEOUT_MS = 25_000;
+
+/** Dibuja la tarjeta de jugador para el DM de verificación. Devuelve `null` si tarda demasiado o falla. */
+async function renderVerificationCard(challenge: VerificationChallenge, region: Region, guild: Guild | null): Promise<Buffer | null> {
+	try {
+		const account = await container.prisma.riotAccount.findUnique({ where: { puuid: challenge.puuid } });
+		if (!account) return null;
+
+		const user = await container.client.users.fetch(challenge.discordId);
+		const member = guild ? await guild.members.fetch(challenge.discordId).catch(() => null) : null;
+		const displayName = cleanDisplayName(member?.displayName ?? user.globalName ?? user.username, account.gameName);
+
+		const profile = await Promise.race([
+			loadProfileData(account, { region, guildId: challenge.guildId, displayName }),
+			new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('La tarjeta tardó demasiado.')), CARD_TIMEOUT_MS))
+		]);
+
+		return await renderPlayerCard({ profile, discordUsername: user.username, queue: 'SOLO', ribbon: { chips: ['CUENTA VERIFICADA'], tone: 'success' } });
+	} catch (error) {
+		logger.warn(`No pude armar la tarjeta de verificación: ${String(error)}`);
+		return null;
+	}
+}
+
 async function notifyFailure(challenge: VerificationChallenge, reason: string): Promise<void> {
 	const guild = await fetchGuild(challenge.guildId);
 
@@ -194,7 +243,7 @@ async function notifyFailure(challenge: VerificationChallenge, reason: string): 
 }
 
 /** Envía el resultado por DM. Si el usuario tiene los DMs cerrados, deja un aviso corto en el canal de verificación. */
-async function sendToUser(challenge: VerificationChallenge, message: ReturnType<typeof v2>): Promise<void> {
+async function sendToUser(challenge: VerificationChallenge, message: Parameters<User['send']>[0]): Promise<void> {
 	try {
 		const user = await container.client.users.fetch(challenge.discordId);
 		await user.send(message);

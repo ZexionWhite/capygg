@@ -1,5 +1,6 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type ContainerBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, MediaGalleryItemBuilder, type ContainerBuilder } from 'discord.js';
 import { INTERACTION_IDS } from '../constants.js';
+import { PREF_INTERACTION_IDS } from '../lfg/constants.js';
 import { card, divider, profileIconUrl, reportButtonRow, text, textWithThumbnail, unixTime } from '../ui.js';
 
 /** Panel permanente que se publica en el canal de verificación. */
@@ -198,4 +199,44 @@ export function buildVerificationFailedMessage(guildId: string, guildName: strin
 		)
 		.addSeparatorComponents(divider())
 		.addActionRowComponents(reportButtonRow(guildId));
+}
+
+/**
+ * Mensaje directo de cuenta verificada con la tarjeta del jugador. Es el único DM del bot que no se puede
+ * desactivar: confirma el resultado de algo que la persona acaba de pedir.
+ */
+export function buildVerificationSuccessCardMessage(options: {
+	guildId: string;
+	guildName: string;
+	gameName: string;
+	region: string;
+	roleAssigned: boolean;
+	eloRole: { tier: string; assigned: boolean } | null;
+	attachmentName: string;
+}): ContainerBuilder {
+	const regionLine = options.roleAssigned ? `✅ Región: **${options.region}**` : `⚠️ Región: **${options.region}** (no pude asignarte el rol)`;
+	const eloLine = options.eloRole
+		? options.eloRole.assigned
+			? `✅ Elo: **${options.eloRole.tier}**`
+			: `⚠️ Elo: **${options.eloRole.tier}** (no pude asignarte el rol)`
+		: '▫️ Elo: todavía no tenés rango en Solo/Duo';
+
+	const result = card()
+		.addTextDisplayComponents(text([`## ¡Listo, ${options.gameName}! Tu cuenta está verificada`, `Ya sos parte de **${options.guildName}**. Podés volver a tu ícono de siempre.`].join('\n')))
+		.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${options.attachmentName}`)))
+		.addTextDisplayComponents(text(['**Tus roles**', regionLine, eloLine].join('\n')));
+
+	if (!options.roleAssigned || (options.eloRole !== null && !options.eloRole.assigned)) {
+		result.addTextDisplayComponents(text('-# Si te falta algún rol, avisale a un administrador: tiene que correr `/setup` y revisar que mi rol esté por encima de los de región y elo.'));
+	}
+
+	return result
+		.addSeparatorComponents(divider())
+		.addTextDisplayComponents(text('**Qué podés hacer ahora**\n`/profile` te muestra tu perfil · `/lfg` y `/duo` te ayudan a armar grupo · `/help` te explica todo lo demás\n-# Te voy a avisar cuando alguien busque partida o dúo. Podés cambiarlo cuando quieras con el botón de abajo.'))
+		.addActionRowComponents(
+			new ActionRowBuilder<ButtonBuilder>().addComponents(
+				new ButtonBuilder().setCustomId(PREF_INTERACTION_IDS.open).setLabel('Preferencias de avisos').setStyle(ButtonStyle.Secondary),
+				new ButtonBuilder().setCustomId(`${INTERACTION_IDS.verifyReportDmPrefix}${options.guildId}`).setLabel('Reportar un problema').setStyle(ButtonStyle.Secondary)
+			)
+		);
 }

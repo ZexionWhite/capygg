@@ -7,6 +7,8 @@ import { migrateLegacyRoleKeys } from '../lib/roles.js';
 import { createLogger } from '../lib/logger.js';
 import { startRiotDataWorkers } from '../lib/riot/data-sync-worker.js';
 import { startChampionCatalogWorker } from '../lib/riot/champion-catalog.js';
+import { expireLfgPosts } from '../lib/lfg/service.js';
+import { scheduleCronJob } from '../lib/scheduler.js';
 
 const logger = createLogger('roles');
 
@@ -23,6 +25,8 @@ export class UserEvent extends Listener {
 		startVerificationWorker();
 		startRiotDataWorkers();
 		startChampionCatalogWorker();
+		// Cierra las búsquedas de /lfg y /duo que vencieron.
+		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts);
 	}
 
 	private printBanner() {

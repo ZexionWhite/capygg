@@ -1,6 +1,6 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { InteractionHandler, InteractionHandlerTypes } from '@sapphire/framework';
-import { ButtonInteraction, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ButtonInteraction, CheckboxBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { FORM_FIELD_IDS, INTERACTION_IDS, REGION_NAMES } from '../lib/constants.js';
 import { buildAlreadyLinkedMessage, buildVerificationInProgressMessage } from '../lib/embeds/verification.js';
 import { ephemeralNoticeMessage, ephemeralV2 } from '../lib/ui.js';
@@ -51,6 +51,9 @@ export class VerifyStartHandler extends InteractionHandler {
 					{ label: 'ARAM (incluye Mayhem)', value: 'ARAM' }
 				);
 
+			// Viene tildado: los avisos están activados por defecto y se pueden cambiar después con /preferences.
+			const notifications = new CheckboxBuilder().setCustomId(FORM_FIELD_IDS.notifications).setDefault(true);
+
 			const modal = new ModalBuilder()
 				.setCustomId(INTERACTION_IDS.verifyAccountModal)
 				.setTitle('Vinculá tu cuenta de Riot')
@@ -63,7 +66,11 @@ export class VerifyStartHandler extends InteractionHandler {
 					new LabelBuilder()
 						.setLabel('¿Qué cola(s) jugás?')
 						.setDescription('Opcional. Con esto te damos tus roles de cola.')
-						.setStringSelectMenuComponent(queues)
+						.setStringSelectMenuComponent(queues),
+					new LabelBuilder()
+						.setLabel('Avisos del bot')
+						.setDescription('Te aviso cuando alguien busque partida o dúo. Podés cambiarlo con /preferences.')
+						.setCheckboxComponent(notifications)
 				);
 
 			return interaction.showModal(modal);

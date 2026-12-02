@@ -102,6 +102,8 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 	const role = await guild.roles.create({
 		name: definition.name,
 		...(definition.color === null ? {} : { color: definition.color }),
+		// Los roles de cola reciben el ping de /lfg, así que tienen que poder mencionarse.
+		...(definition.kind === 'QUEUE' ? { mentionable: true } : {}),
 		reason: `Initial ${definition.kind.toLowerCase()} role setup`
 	});
 
@@ -116,8 +118,9 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 
 /** Corrige nombre y color si difieren. Devuelve `true` si tuvo que editar el rol. */
 async function alignRole(role: Role, definition: RoleDefinition): Promise<boolean> {
-	const changes: { name?: string; color?: number } = {};
+	const changes: { name?: string; color?: number; mentionable?: boolean } = {};
 	if (role.name !== definition.name) changes.name = definition.name;
+	if (definition.kind === 'QUEUE' && !role.mentionable) changes.mentionable = true;
 	if (definition.color !== null && role.color !== definition.color) changes.color = definition.color;
 	if (Object.keys(changes).length === 0) return false;
 
@@ -151,18 +154,22 @@ export async function removeManagedPlayerRoles(guild: Guild, member: import('dis
 }
 
 
-/** Applies the player's saved queue preferences after their Riot account has been verified. */
+/** Aplica las colas elegidas por la persona (y su preferencia de pings de LFG) como roles. */
 export async function syncQueuePreferenceRoles(guild: Guild, discordId: string): Promise<void> {
 	const preference = await container.prisma.playerGuildPreference.findUnique({
 		where: { guildId_discordId: { guildId: guild.id, discordId } }
 	});
 	if (!preference) return;
 
+	// Los roles de cola reciben el ping de /lfg: quien desactivó esos pings no los tiene.
+	const notifications = await container.prisma.userNotificationPreference.findUnique({ where: { discordId } });
+	const pings = notifications?.lfgPings ?? true;
+
 	const desired: Record<string, boolean> = {
-		QUEUE_SOLO: preference.playsSolo,
-		QUEUE_FLEX: preference.playsFlex,
-		QUEUE_NORMALS: preference.playsNormals,
-		QUEUE_ARAM: preference.playsAram
+		QUEUE_SOLO: pings && preference.playsSolo,
+		QUEUE_FLEX: pings && preference.playsFlex,
+		QUEUE_NORMALS: pings && preference.playsNormals,
+		QUEUE_ARAM: pings && preference.playsAram
 	};
 	const member = await guild.members.fetch(discordId).catch(() => null);
 	if (!member) return;

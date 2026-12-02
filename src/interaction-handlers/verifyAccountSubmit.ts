@@ -4,6 +4,7 @@ import { MessageFlags, ModalSubmitInteraction } from 'discord.js';
 import { FORM_FIELD_IDS, INTERACTION_IDS, PROFILE_ICON_CANDIDATES, VERIFICATION } from '../lib/constants.js';
 import { buildChallengeMessage } from '../lib/embeds/verification.js';
 import { RiotApiError, riotClient } from '../lib/riot/client.js';
+import { setNotificationPreference } from '../lib/notifications.js';
 import { riotErrorMessage } from '../lib/riot/messages.js';
 import { InvalidRiotIdError, parseRiotId } from '../lib/riot/riot-id.js';
 import { isRegion } from '../lib/types/index.js';
@@ -75,6 +76,9 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 				});
 			}
 
+			// Los avisos vienen activados. Si destildó la casilla se apagan los dos (se pueden volver a prender en /preferences).
+			if (!this.readNotifications(interaction)) await setNotificationPreference(interaction.user.id, { lfgPings: false, duoDms: false });
+
 			return interaction.editReply(v2(buildChallengeMessage(challenge.id, account.gameName, account.tagLine, requiredIconId, expiresAt)));
 		} catch (error) {
 			this.container.logger.error(error);
@@ -85,6 +89,15 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 			}
 			if (error instanceof RiotApiError) return interaction.editReply(noticeMessage('error', riotErrorMessage(error)));
 			return interaction.editReply(noticeMessage('error', 'No pude iniciar tu verificación. Probá de nuevo en unos minutos.'));
+		}
+	}
+
+	/** Lee la casilla de avisos. Si Discord no manda el campo, se toma como activada. */
+	private readNotifications(interaction: ModalSubmitInteraction): boolean {
+		try {
+			return interaction.fields.getCheckbox(FORM_FIELD_IDS.notifications);
+		} catch {
+			return true;
 		}
 	}
 

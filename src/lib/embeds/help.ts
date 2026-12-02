@@ -75,6 +75,9 @@ function commandsPage(context: HelpContext): string {
 		'`/profile` — tu perfil de LoL o el de otro miembro: rango, campeones y últimas partidas.',
 		'`/leaderboard` — el ranking del servidor en Solo/Duo, Flex o TFT.',
 		'`/nowlive` — quién del servidor está en partida ahora mismo, o la partida completa de un miembro.',
+		'`/lfg` — publicá que buscás gente para jugar (Solo/Duo, Flex, Normals, ARAM, Arena o personalizada) y avisá a quienes juegan esa cola.',
+		'`/duo` — buscá dúo: lo publico y aviso por mensaje directo a quienes encajan por rango y rol.',
+		'`/preferences` — elegí qué avisos querés recibir.',
 		'`/champion-ranking` — los mejores jugadores de un campeón en este servidor.',
 		'`/unlink` — desvincula tu cuenta y te quita los roles.',
 		'`/help` — esta guía.'
@@ -86,6 +89,7 @@ function commandsPage(context: HelpContext): string {
 			'### Para administradores',
 			'`/setup` — crea o actualiza los roles del bot.',
 			'`/set-verify-channel` — publica el panel de verificación y elige dónde llegan los reportes.',
+			'`/set-lfg-channel` — elige el canal donde se publican `/lfg` y `/duo`.',
 			'`/force-verify` — vincula una cuenta a un miembro sin pasar por la verificación.',
 			'`/force-unlink` — desvincula la cuenta de un miembro.',
 			'`/force-otp` — le da el rol OTP a un miembro de forma manual.',
@@ -100,7 +104,7 @@ function rolesPage(): string {
 	return [
 		'### Roles',
 		'**Región y elo:** te los doy al verificarte. El elo sale de tu rango en Solo/Duo.',
-		'**Colas:** SoloQ, Flex, Normals y ARAM, según lo que elegiste al verificarte.',
+		'**Colas:** SoloQ, Flex, Normals y ARAM. Son los roles que reciben el ping de `/lfg`; los elegís al verificarte y los cambiás en `/preferences`.',
 		'**Posición:** Top, Jungle, Mid, ADC o Support, según dónde jugás más. Necesito un buen historial de partidas para detectarla.',
 		'**OTP y distinciones:** se ganan jugando (por ejemplo ARAM Player, ARAM Mayhem Enjoyer o SoloQ Abuser) y las reviso cada tanto.',
 		'-# Si te falta algún rol, avisale a un administrador.'

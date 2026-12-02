@@ -77,6 +77,7 @@ export const FORM_FIELD_IDS = {
 	riotId: 'riot_id',
 	region: 'region',
 	queues: 'queues',
+	notifications: 'notifications',
 	category: 'category',
 	description: 'description',
 	reference: 'reference'

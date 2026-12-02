@@ -12,8 +12,56 @@ model Guild {
   verifyChannelId String?
   verifyMessageId String?
   reportChannelId String?
+  /// Canal donde se publican /lfg y /duo. Si es null se usa el canal donde se corre el comando.
+  lfgChannelId    String?
   createdAt       DateTime @default(now())
   autoReplyEnabled Boolean  @default(false)
+}
+
+/// Preferencias de avisos del bot. Son por persona (no por servidor) y vienen activadas por defecto.
+model UserNotificationPreference {
+  discordId   String    @id
+  /// Si es false se le sacan los roles de cola, que son los que reciben el ping de /lfg.
+  lfgPings    Boolean   @default(true)
+  /// Si es false no recibe DMs de /duo.
+  duoDms      Boolean   @default(true)
+  /// Último DM de dúo enviado, para no escribirle seguido a la misma persona.
+  lastDuoDmAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// Búsqueda publicada con /lfg o /duo. `kind` es LFG o DUO y `queue` el tipo de partida.
+model LfgPost {
+  id        Int         @id @default(autoincrement())
+  guildId   String
+  channelId String
+  messageId String?
+  hostId    String
+  kind      String
+  queue     String
+  slots     Int
+  hostRole  String?
+  seekRole  String?
+  note      String?
+  /// OPEN, FULL, CLOSED o EXPIRED.
+  status    String      @default("OPEN")
+  expiresAt DateTime
+  createdAt DateTime    @default(now())
+  members   LfgMember[]
+
+  @@index([status, expiresAt])
+  @@index([guildId, hostId])
+}
+
+model LfgMember {
+  id        Int      @id @default(autoincrement())
+  postId    Int
+  discordId String
+  joinedAt  DateTime @default(now())
+  post      LfgPost  @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, discordId])
 }
 
 model GuildRole {
