@@ -5,7 +5,8 @@ import { createLogger } from '../logger.js';
 import { getNotificationPreference, markDuoDmSent } from '../notifications.js';
 import { cleanDisplayName, normalizeLane, SR_QUEUE_IDS } from '../profile/stats.js';
 import { DUO_DM_COOLDOWN_MS, DUO_MAX_DMS, type DuoQueue, type LfgQueue, type SeekRole } from './constants.js';
-import { laneSharesFrom, rankDuoCandidates, tierIndex, type DuoCandidate } from './matching.js';
+import { laneSharesFrom, rankDuoCandidates, UNRANKED, type DuoCandidate } from './matching.js';
+import type { DuoRank } from './duo-rules.js';
 import { buildDuoDmContainer } from './messages.js';
 
 const log = createLogger('duo');
@@ -17,7 +18,7 @@ const DM_SPACING_MS = 400;
  * Busca a quién avisarle de un dúo: miembros verificados del servidor con los avisos activados,
  * de la misma liga (o una más o una menos) y con el rol que se busca. Todo sale de la base.
  */
-export async function findDuoRecipients(options: { guild: Guild; hostId: string; queue: DuoQueue; hostTier: string | null | undefined; seekRole: SeekRole }): Promise<string[]> {
+export async function findDuoRecipients(options: { guild: Guild; hostId: string; queue: DuoQueue; hostRank: DuoRank | null | undefined; seekRole: SeekRole }): Promise<string[]> {
 	const { prisma } = container;
 	const { guild } = options;
 
@@ -44,8 +45,8 @@ export async function findDuoRecipients(options: { guild: Guild; hostId: string;
 	// Elo guardado en la cola buscada.
 	const queueKey = options.queue === 'FLEX' ? QUEUES.FLEX : QUEUES.SOLO;
 	const snapshots = await prisma.rankSnapshot.findMany({ where: { queue: queueKey, puuid: { in: reachable.map((account) => account.puuid) } }, orderBy: { createdAt: 'desc' } });
-	const tierByPuuid = new Map<string, string>();
-	for (const snapshot of snapshots) if (!tierByPuuid.has(snapshot.puuid)) tierByPuuid.set(snapshot.puuid, snapshot.tier);
+	const rankByPuuid = new Map<string, DuoRank>();
+	for (const snapshot of snapshots) if (!rankByPuuid.has(snapshot.puuid)) rankByPuuid.set(snapshot.puuid, { tier: snapshot.tier, division: snapshot.division, lp: snapshot.lp });
 
 	const candidates: DuoCandidate[] = await Promise.all(
 		reachable.map(async (account) => {
@@ -56,11 +57,11 @@ export async function findDuoRecipients(options: { guild: Guild; hostId: string;
 				select: { teamPosition: true, individualPosition: true }
 			});
 			const { shares, games } = laneSharesFrom(rows.map((row) => ({ lane: normalizeLane(row.teamPosition) ?? normalizeLane(row.individualPosition) })));
-			return { discordId: account.discordId, tierIdx: tierIndex(tierByPuuid.get(account.puuid)), laneShares: shares, games };
+			return { discordId: account.discordId, rank: rankByPuuid.get(account.puuid) ?? UNRANKED, laneShares: shares, games };
 		})
 	);
 
-	return rankDuoCandidates({ hostTierIdx: tierIndex(options.hostTier), seekRole: options.seekRole, candidates, limit: DUO_MAX_DMS }).map((candidate) => candidate.discordId);
+	return rankDuoCandidates({ queue: options.queue, hostRank: options.hostRank ?? UNRANKED, seekRole: options.seekRole, candidates, limit: DUO_MAX_DMS }).map((candidate) => candidate.discordId);
 }
 
 export interface DuoDmInput {

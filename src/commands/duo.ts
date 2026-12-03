@@ -4,6 +4,7 @@ import { ApplicationCommandOptionType, MessageFlags } from 'discord.js';
 import { renderPlayerCard } from '../lib/cards/player-card.js';
 import { resolveLfgChannel } from '../lib/lfg/channel.js';
 import { DUO_DM_COOLDOWN_MS, DUO_QUEUES, DUO_TTL_MS, LANE_LABELS, LFG_QUEUES, laneLabel, type DuoQueue, type SeekRole } from '../lib/lfg/constants.js';
+import { isDuoBanned } from '../lib/lfg/duo-rules.js';
 import { findDuoRecipients, sendDuoDms } from '../lib/lfg/duo.js';
 import { createPost } from '../lib/lfg/service.js';
 import { loadProfileData } from '../lib/profile/data.js';
@@ -79,7 +80,15 @@ export class DuoCommand extends Command {
 			const profile = await loadProfileData(account, { region: account.region, guildId: guild.id, displayName: hostName });
 			const shownRank = queue === 'FLEX' ? profile.flex : profile.solo;
 
-			const recipients = await findDuoRecipients({ guild, hostId: interaction.user.id, queue, hostTier: shownRank?.tier, seekRole });
+			// En Grandmaster y Challenger Riot no deja jugar dúo en Solo/Duo (en Flex sí).
+			if (queue === 'SOLO' && shownRank && isDuoBanned(shownRank)) {
+				return interaction.editReply(
+					noticeMessage('info', 'En Grandmaster y Challenger Riot no permite jugar dúo en Solo/Duo. Si querés buscar con quién jugar, probá con la cola **Flex** o usá `/lfg`.', 'Sin dúo en tu rango')
+				);
+			}
+
+			const hostRank = shownRank ? { tier: shownRank.tier, division: shownRank.division, lp: shownRank.lp } : undefined;
+			const recipients = await findDuoRecipients({ guild, hostId: interaction.user.id, queue, hostRank, seekRole });
 
 			const card = await renderPlayerCard({
 				profile,
@@ -109,8 +118,8 @@ export class DuoCommand extends Command {
 			const seek = seekRole === 'ANY' ? 'cualquier rol' : `rol **${laneLabel(seekRole)}**`;
 			const summary =
 				delivered.length > 0
-					? `Avisé por mensaje directo a **${delivered.length}** ${delivered.length === 1 ? 'jugador' : 'jugadores'} de tu liga (±1) que encajan con ${seek}.`
-					: `Por ahora no encontré a nadie de tu liga (±1) para ${seek} con los avisos activados, pero tu búsqueda queda publicada.`;
+					? `Avisé por mensaje directo a **${delivered.length}** ${delivered.length === 1 ? 'jugador' : 'jugadores'} con los que Riot te deja jugar dúo y que encajan con ${seek}.`
+					: `Por ahora no encontré a nadie con quien Riot te deje jugar dúo y que encaje con ${seek} y tenga los avisos activados, pero tu búsqueda queda publicada.`;
 
 			return interaction.editReply(noticeMessage('success', `${summary}\n[Ir a tu búsqueda](${message.url})`, 'Dúo publicado'));
 		} catch (error) {

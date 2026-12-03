@@ -1,17 +1,13 @@
 import type { LaneKey } from '../profile/stats.js';
-import type { SeekRole } from './constants.js';
+import type { DuoQueue, SeekRole } from './constants.js';
+import { canDuo, ladderPosition, tierDistance, type DuoRank } from './duo-rules.js';
 
-/** Escalera de ligas, de menor a mayor. `UNRANKED` queda abajo de todo. */
-export const TIER_LADDER = ['UNRANKED', 'IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'] as const;
-
-export function tierIndex(tier: string | null | undefined): number {
-	const index = TIER_LADDER.indexOf((tier ?? 'UNRANKED').toUpperCase() as (typeof TIER_LADDER)[number]);
-	return index === -1 ? 0 : index;
-}
+/** Rango de quien no tiene ninguno en la cola. */
+export const UNRANKED: DuoRank = { tier: 'UNRANKED', division: 'IV', lp: 0 };
 
 export interface DuoCandidate {
 	discordId: string;
-	tierIdx: number;
+	rank: DuoRank;
 	/** Fracción de partidas por línea (0..1), de las últimas partidas guardadas. */
 	laneShares: Partial<Record<LaneKey, number>>;
 	/** Partidas con línea conocida. Con pocas, la línea todavía no es confiable. */
@@ -26,7 +22,8 @@ export const MIN_ROLE_SHARE = 0.15;
 const UNKNOWN_ROLE_SCORE = 0.05;
 
 export interface DuoMatchOptions {
-	hostTierIdx: number;
+	queue: DuoQueue;
+	hostRank: DuoRank;
 	seekRole: SeekRole;
 	candidates: readonly DuoCandidate[];
 	limit: number;
@@ -41,19 +38,20 @@ export function roleScore(candidate: DuoCandidate, seekRole: SeekRole): number |
 }
 
 /**
- * Elige a quién avisarle de un dúo: misma liga, una más o una menos, y que juegue el rol que se busca.
- * Va primero quien más juega ese rol; a igual rol, quien está en la misma liga.
+ * Elige a quién avisarle de un dúo: misma liga, una más o una menos, que Riot los deje jugar juntos en esa cola
+ * (Grandmaster y Challenger no, Master y Diamante tienen reglas propias) y que juegue el rol que se busca.
+ * Va primero quien más juega ese rol; a igual rol, quien tiene el elo más cercano.
  */
-export function rankDuoCandidates({ hostTierIdx, seekRole, candidates, limit }: DuoMatchOptions): DuoCandidate[] {
+export function rankDuoCandidates({ queue, hostRank, seekRole, candidates, limit }: DuoMatchOptions): DuoCandidate[] {
 	const eligible: Array<{ candidate: DuoCandidate; score: number; distance: number }> = [];
 
 	for (const candidate of candidates) {
-		const distance = Math.abs(candidate.tierIdx - hostTierIdx);
-		if (distance > 1) continue;
+		if (tierDistance(candidate.rank, hostRank) > 1) continue;
+		if (!canDuo(queue, hostRank, candidate.rank)) continue;
 
 		const score = roleScore(candidate, seekRole);
 		if (score === null) continue;
-		eligible.push({ candidate, score, distance });
+		eligible.push({ candidate, score, distance: Math.abs(ladderPosition(candidate.rank) - ladderPosition(hostRank)) });
 	}
 
 	eligible.sort((left, right) => right.score - left.score || left.distance - right.distance || left.candidate.discordId.localeCompare(right.candidate.discordId));
