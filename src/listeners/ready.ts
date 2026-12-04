@@ -7,6 +7,7 @@ import { migrateLegacyRoleKeys } from '../lib/roles.js';
 import { createLogger } from '../lib/logger.js';
 import { startRiotDataWorkers } from '../lib/riot/data-sync-worker.js';
 import { startChampionCatalogWorker } from '../lib/riot/champion-catalog.js';
+import { refreshAllChallenges } from '../lib/challenges/service.js';
 import { expireLfgPosts } from '../lib/lfg/service.js';
 import { scheduleCronJob } from '../lib/scheduler.js';
 
@@ -27,6 +28,8 @@ export class UserEvent extends Listener {
 		startChampionCatalogWorker();
 		// Cierra las búsquedas de /lfg y /duo que vencieron.
 		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts);
+		// Actualiza los challenges y el ranking unos minutos después de cada sincronización de partidas.
+		scheduleCronJob('challenges-refresh', '0 3-59/10 * * * *', refreshAllChallenges);
 	}
 
 	private printBanner() {

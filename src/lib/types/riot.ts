@@ -116,3 +116,10 @@ export interface RiotActiveGame {
 	gameStartTime: number;
 	participants: RiotActiveGameParticipant[];
 }
+
+/** Rotación semanal de campeones gratuitos. */
+export interface RiotChampionRotation {
+	freeChampionIds: number[];
+	freeChampionIdsForNewPlayers: number[];
+	maxNewPlayerLevel: number;
+}

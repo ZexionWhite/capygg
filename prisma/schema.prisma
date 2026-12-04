@@ -267,3 +267,65 @@ model OtpOverride {
   @@index([guildId, discordId])
   @@index([puuid, championId])
 }
+
+/// Configuración de los challenges semanales de un servidor.
+model ChallengeConfig {
+  guildId            String    @id
+  enabled            Boolean   @default(true)
+  channelId          String?
+  /// Si es null, el ranking se publica en el mismo canal que los challenges.
+  rankingChannelId   String?
+  boardMessageId     String?
+  podiumMessageId    String?
+  rankingMessageId   String?
+  /// Inicio de la última semana anunciada: el aviso de "semana nueva" sale una sola vez.
+  announcedWeekStart DateTime?
+  /// Mes (AAAA-MM) del ranking publicado: al cambiar, se publica el resumen del mes anterior.
+  rankingMonth       String?
+  updatedAt          DateTime  @updatedAt
+}
+
+model ChallengeWeek {
+  id         Int         @id @default(autoincrement())
+  guildId    String
+  weekStart  DateTime
+  weekEnd    DateTime
+  createdAt  DateTime    @default(now())
+  challenges Challenge[]
+
+  @@unique([guildId, weekStart])
+}
+
+model Challenge {
+  id         Int                 @id @default(autoincrement())
+  weekId     Int
+  slot       Int
+  template   String
+  /// Parámetros del desafío en JSON (campeón, línea, umbral).
+  params     String              @default("{}")
+  target     Int
+  basePoints Int
+  week       ChallengeWeek       @relation(fields: [weekId], references: [id], onDelete: Cascade)
+  progress   ChallengeProgress[]
+
+  @@unique([weekId, slot])
+}
+
+model ChallengeProgress {
+  id          Int       @id @default(autoincrement())
+  challengeId Int
+  discordId   String
+  progress    Int       @default(0)
+  /// Cuándo terminó la partida que completó el desafío (no cuándo la detectó el bot).
+  completedAt DateTime?
+  /// Orden de llegada entre quienes lo completaron (1 = primero).
+  position    Int?
+  /// Puntos base más bonus. 0 si no lo completó.
+  points      Int       @default(0)
+  announced   Boolean   @default(false)
+  updatedAt   DateTime  @updatedAt
+  challenge   Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, discordId])
+  @@index([completedAt])
+}

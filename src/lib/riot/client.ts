@@ -3,6 +3,7 @@ import type { Region } from '../types/index.js';
 import type {
 	RiotAccountResponse,
 	RiotActiveGame,
+	RiotChampionRotation,
 	RiotApiErrorKind,
 	RiotChampionMastery,
 	RiotLeagueEntry,
@@ -112,6 +113,17 @@ export class RiotClient {
 			if (error instanceof RiotApiError && error.kind === 'NOT_FOUND') return null;
 			throw error;
 		}
+	}
+
+	/** Campeones de la rotación gratuita de la semana. */
+	public async getChampionRotation(region: Region, priority: RiotRequestPriority = 'background'): Promise<RiotChampionRotation> {
+		const platform = REGIONS[region].platform;
+		const data = await this.request<unknown>(`https://${platform}.api.riotgames.com/lol/platform/v3/champion-rotations`, priority);
+		const value = data as Partial<RiotChampionRotation> | null;
+		if (!value || !Array.isArray(value.freeChampionIds) || !value.freeChampionIds.every((id) => typeof id === 'number')) {
+			throw new RiotApiError('UNKNOWN', 'Riot returned an invalid champion rotation response.');
+		}
+		return value as RiotChampionRotation;
 	}
 
 	public async getChampionMasteriesByPuuid(
