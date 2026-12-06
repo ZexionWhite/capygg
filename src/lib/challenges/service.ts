@@ -6,6 +6,7 @@ import { createLogger } from '../logger.js';
 import { cleanDisplayName } from '../profile/stats.js';
 import { card, text } from '../ui.js';
 import { getTemplate } from './catalog.js';
+import { CustomEmoji } from '../custom-emojis.js';
 import {
 	ensureWeek,
 	loadGuildAccounts,
@@ -240,7 +241,7 @@ export async function refreshGuildChallenges(guild: Guild, options: { force?: bo
 		const finalData = await buildRankingData(guild, roster, previousKey, true);
 		const image = await renderRankingImage(finalData);
 		const winner = finalData.entries[0];
-		const note = winner ? `🏆 **${winner.displayName}** ganó ${formatMonthYear(monthRangeFromKey(previousKey).start)} con **${winner.points} pts**. ¡Gracias por participar!` : `Terminó ${formatMonthYear(monthRangeFromKey(previousKey).start)}.`;
+		const note = winner ? `${CustomEmoji.trophy} **${winner.displayName}** ganó ${formatMonthYear(monthRangeFromKey(previousKey).start)} con **${winner.points} pts**. ¡Gracias por participar!` : `Terminó ${formatMonthYear(monthRangeFromKey(previousKey).start)}.`;
 		await upsertMessage(guild, rankingChannelId, null, imagePayload(image, 'ranking-final', note, false, 'Ranking final del mes')).catch((error) => log.warn(`No pude publicar el ranking final: ${String(error)}`));
 	}
 
@@ -282,7 +283,7 @@ export async function refreshGuildChallenges(guild: Guild, options: { force?: bo
 	// --- Anuncios
 	if (newWeek) {
 		const link = config.boardMessageId ? ` https://discord.com/channels/${guild.id}/${channelId}/${config.boardMessageId}` : '';
-		await sendText(guild, channelId, `🗓️ **¡Arrancó una nueva semana de challenges!** Hay ${week.challenges.length} desafíos nuevos: los primeros en completar cada uno se llevan bonus.${link}`);
+		await sendText(guild, channelId, `${CustomEmoji.calendar} **¡Arrancó una nueva semana de challenges!** Hay ${week.challenges.length} desafíos nuevos: los primeros en completar cada uno se llevan bonus.${link}`);
 	}
 
 	const announced = await announceCompletions(guild, channelId, week, pending, roster);
@@ -297,10 +298,10 @@ async function announceCompletions(guild: Guild, channelId: string, week: WeekWi
 	const worthy = pending.filter((completion) => completion.position >= 1 && completion.position <= PODIUM_SIZE && roster.byDiscord.has(completion.discordId));
 
 	if (worthy.length > MAX_INDIVIDUAL_ANNOUNCEMENTS) {
-		await sendText(guild, channelId, `🏁 Hubo **${worthy.length}** nuevos puestos con bonus en los challenges. Mirá el podio para ver quiénes fueron.`);
+		await sendText(guild, channelId, `${CustomEmoji.flag} Hubo **${worthy.length}** nuevos puestos con bonus en los challenges. Mirá el podio para ver quiénes fueron.`);
 	} else {
 		for (const completion of worthy) {
-			await sendText(guild, channelId, `🏁 **${roster.nameOf(completion.discordId)}** completó **${titles.get(completion.challengeId) ?? 'un desafío'}** y fue **${completion.position}º** · +${completion.points} pts`);
+			await sendText(guild, channelId, `${CustomEmoji.flag} **${roster.nameOf(completion.discordId)}** completó **${titles.get(completion.challengeId) ?? 'un desafío'}** y fue **${completion.position}º** · +${completion.points} pts`);
 		}
 	}
 

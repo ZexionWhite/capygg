@@ -1,5 +1,6 @@
 import type { ContainerBuilder, User } from 'discord.js';
 import { card, divider, text, unixTime } from '../ui.js';
+import { CustomEmoji } from '../custom-emojis.js';
 
 export function buildErrorReportMessage(
 	user: User,
@@ -18,7 +19,7 @@ export function buildErrorReportMessage(
 	if (reference) details.push(`**Dato extra:** ${reference.slice(0, 200)}`);
 
 	return card()
-		.addTextDisplayComponents(text('## 🐞 Nuevo reporte'), text(details.join('\n')))
+		.addTextDisplayComponents(text(`## ${CustomEmoji.bug} Nuevo reporte`), text(details.join('\n')))
 		.addSeparatorComponents(divider())
 		.addTextDisplayComponents(text(`**Qué pasó**\n${quotedDescription}`), text(`-# Enviado <t:${unixTime(createdAt)}:F>`));
 }

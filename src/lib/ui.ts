@@ -12,15 +12,16 @@ import {
 } from 'discord.js';
 import { INTERACTION_IDS } from './constants.js';
 import { dataDragonVersion, knownDataDragonVersion } from './ddragon.js';
+import { CustomEmoji } from './custom-emojis.js';
 
 export type NoticeKind = 'success' | 'error' | 'warning' | 'info';
 
 /** Ícono sutil al inicio de cada aviso. No hay colores de acento: todas las tarjetas son neutras. */
 const NOTICE_ICONS: Record<NoticeKind, string> = {
-	success: '✅',
-	error: '❌',
-	warning: '⚠️',
-	info: 'ℹ️'
+	success: CustomEmoji.success,
+	error: CustomEmoji.error,
+	warning: CustomEmoji.warning,
+	info: CustomEmoji.info
 };
 
 /** Mensaje Components V2 público (para canales y DMs). */

@@ -5,6 +5,7 @@ import { buildChampionBoardPage, indexOfMember, loadChampionBoard, MODE_LABELS, 
 import { renderChampionBoardImage, type ChampionBoardMode } from '../lib/champion-ranking/render.js';
 import { getChampionAutocompleteChoices, getChampionById } from '../lib/riot/champion-catalog.js';
 import { ephemeralNoticeMessage, noticeMessage } from '../lib/ui.js';
+import { CustomEmoji } from '../lib/custom-emojis.js';
 
 /** Tiempo que los botones de página siguen activos. */
 const PAGINATION_TIME_MS = 3 * 60 * 1_000;
@@ -140,21 +141,19 @@ export class ChampionRankingCommand extends Command {
 		const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
 			new ButtonBuilder()
 				.setCustomId(PREVIOUS_BUTTON_ID)
-				.setLabel('Anterior')
-				.setEmoji('◀️')
+				.setEmoji(CustomEmoji.prev)
 				.setStyle(ButtonStyle.Secondary)
 				.setDisabled(disabled || page === 0)
 		);
 
 		if (hasSelf) {
-			row.addComponents(new ButtonBuilder().setCustomId(SELF_BUTTON_ID).setLabel('Mi posición').setEmoji('📍').setStyle(ButtonStyle.Primary).setDisabled(disabled));
+			row.addComponents(new ButtonBuilder().setCustomId(SELF_BUTTON_ID).setEmoji(CustomEmoji.location).setStyle(ButtonStyle.Primary).setDisabled(disabled));
 		}
 
 		row.addComponents(
 			new ButtonBuilder()
 				.setCustomId(NEXT_BUTTON_ID)
-				.setLabel('Siguiente')
-				.setEmoji('▶️')
+				.setEmoji(CustomEmoji.next)
 				.setStyle(ButtonStyle.Secondary)
 				.setDisabled(disabled || page === totalPages - 1)
 		);

@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, Medi
 import { INTERACTION_IDS } from '../constants.js';
 import { PREF_INTERACTION_IDS } from '../lfg/constants.js';
 import { card, divider, profileIconUrl, reportButtonRow, text, textWithThumbnail, unixTime } from '../ui.js';
+import { CustomEmoji } from '../custom-emojis.js';
 
 /** Panel permanente que se publica en el canal de verificación. */
 export function buildVerificationPanel(): ContainerBuilder {
@@ -145,11 +146,11 @@ export function buildVerificationSuccessMessage(options: {
 	roleAssigned: boolean;
 	eloRole: { tier: string; assigned: boolean } | null;
 }): ContainerBuilder {
-	const regionLine = options.roleAssigned ? `✅ Región: **${options.region}**` : `⚠️ Región: **${options.region}** (no pude asignarte el rol)`;
+	const regionLine = options.roleAssigned ? `${CustomEmoji.success} Región: **${options.region}**` : `${CustomEmoji.warning} Región: **${options.region}** (no pude asignarte el rol)`;
 	const eloLine = options.eloRole
 		? options.eloRole.assigned
-			? `✅ Elo: **${options.eloRole.tier}**`
-			: `⚠️ Elo: **${options.eloRole.tier}** (no pude asignarte el rol)`
+			? `${CustomEmoji.success} Elo: **${options.eloRole.tier}**`
+			: `${CustomEmoji.warning} Elo: **${options.eloRole.tier}** (no pude asignarte el rol)`
 		: '▫️ Elo: todavía no tenés rango en Solo/Duo';
 
 	const result = card()
@@ -214,11 +215,11 @@ export function buildVerificationSuccessCardMessage(options: {
 	eloRole: { tier: string; assigned: boolean } | null;
 	attachmentName: string;
 }): ContainerBuilder {
-	const regionLine = options.roleAssigned ? `✅ Región: **${options.region}**` : `⚠️ Región: **${options.region}** (no pude asignarte el rol)`;
+	const regionLine = options.roleAssigned ? `${CustomEmoji.success} Región: **${options.region}**` : `${CustomEmoji.warning} Región: **${options.region}** (no pude asignarte el rol)`;
 	const eloLine = options.eloRole
 		? options.eloRole.assigned
-			? `✅ Elo: **${options.eloRole.tier}**`
-			: `⚠️ Elo: **${options.eloRole.tier}** (no pude asignarte el rol)`
+			? `${CustomEmoji.success} Elo: **${options.eloRole.tier}**`
+			: `${CustomEmoji.warning} Elo: **${options.eloRole.tier}** (no pude asignarte el rol)`
 		: '▫️ Elo: todavía no tenés rango en Solo/Duo';
 
 	const result = card()

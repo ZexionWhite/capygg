@@ -4,6 +4,7 @@ import { ActionRowBuilder, ApplicationCommandOptionType, AttachmentBuilder, Butt
 import { loadNowLive } from '../lib/nowlive/data.js';
 import { renderNowLiveImage } from '../lib/nowlive/render.js';
 import { ephemeralNoticeMessage, noticeMessage } from '../lib/ui.js';
+import { CustomEmoji } from '../lib/custom-emojis.js';
 
 /** Tiempo que el botón "Actualizar" sigue activo. */
 const REFRESH_TIME_MS = 3 * 60 * 1_000;
@@ -130,7 +131,7 @@ export class NowLiveCommand extends Command {
 
 	private controls(disabled: boolean): ActionRowBuilder<ButtonBuilder> {
 		return new ActionRowBuilder<ButtonBuilder>().addComponents(
-			new ButtonBuilder().setCustomId(REFRESH_BUTTON_ID).setLabel('Actualizar').setEmoji('🔄').setStyle(ButtonStyle.Secondary).setDisabled(disabled)
+			new ButtonBuilder().setCustomId(REFRESH_BUTTON_ID).setEmoji(CustomEmoji.refresh).setStyle(ButtonStyle.Secondary).setDisabled(disabled)
 		);
 	}
 }

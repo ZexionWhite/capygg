@@ -1,4 +1,5 @@
 import { DATA_DRAGON_VERSION } from './constants.js';
+import { instrumentedFetch } from './riot/fetch.js';
 
 const VERSIONS_URL = 'https://ddragon.leagueoflegends.com/api/versions.json';
 const REQUEST_TIMEOUT_MS = 4_000;
@@ -36,7 +37,7 @@ async function fetchLatestVersion(): Promise<string | null> {
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 	try {
-		const response = await fetch(VERSIONS_URL, { signal: controller.signal });
+		const response = await instrumentedFetch(VERSIONS_URL, { signal: controller.signal });
 		if (!response.ok) return null;
 
 		const list: unknown = await response.json();
@@ -61,7 +62,7 @@ async function fetchJson(url: string): Promise<unknown> {
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS * 2);
 
 	try {
-		const response = await fetch(url, { signal: controller.signal });
+		const response = await instrumentedFetch(url, { signal: controller.signal });
 		return response.ok ? await response.json() : null;
 	} catch {
 		return null;

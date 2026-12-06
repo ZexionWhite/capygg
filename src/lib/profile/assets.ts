@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { rootDir } from '../constants.js';
 import { dataDragonVersion } from '../ddragon.js';
 import { createLogger } from '../logger.js';
+import { instrumentedFetch } from '../riot/fetch.js';
 
 export { dataDragonVersion };
 
@@ -136,7 +137,7 @@ async function download(url: string): Promise<string | null> {
 	const timeout = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
 
 	try {
-		const response = await fetch(url, { signal: controller.signal });
+		const response = await instrumentedFetch(url, { signal: controller.signal });
 		if (!response.ok) return null;
 
 		const bytes = Buffer.from(await response.arrayBuffer());

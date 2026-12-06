@@ -14,6 +14,7 @@ import type {
 import { createLogger } from '../logger.js';
 import { riotRateLimiter, riotRequestQueue } from './request-queue.js';
 import type { RiotRequestPriority } from './request-queue.js';
+import { riotFetch } from './fetch.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const logger = createLogger('riot');
@@ -244,7 +245,6 @@ export class RiotClient {
 			throw new RiotApiError('KEY_INVALID_OR_EXPIRED', 'RIOT_API_KEY is not configured.', 401);
 		}
 
-		const apiKey = this.apiKey;
 		const endpoint = this.endpointLabel(url);
 		const rateLimitRegion = new URL(url).hostname;
 
@@ -258,8 +258,7 @@ export class RiotClient {
 					const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 					try {
-						const result = await fetch(url, {
-							headers: { 'X-Riot-Token': apiKey },
+						const result = await riotFetch(url, {
 							signal: controller.signal
 						});
 
@@ -495,6 +494,21 @@ export class RiotClient {
 				return typeof participantValue.puuid === 'string' && typeof participantValue.placement === 'number';
 			})
 		);
+	}
+
+	/**
+	 * Lightweight health check — tries the champion rotation endpoint.
+	 * Uses the same method that works in challenges (LAS region).
+	 */
+	public async healthCheck(): Promise<boolean> {
+		if (!this.apiKey) return false;
+
+		try {
+			await this.getChampionRotation('LAS', 'background');
+			return true;
+		} catch {
+			return false;
+		}
 	}
 }
 

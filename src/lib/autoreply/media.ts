@@ -5,6 +5,7 @@ import { ASSETS_DIR } from '../profile/assets.js';
 import { AUTOREPLY } from './config.js';
 import { ShuffleBag } from './cooldowns.js';
 import type { MediaKind } from './rules.js';
+import { instrumentedFetch } from '../riot/fetch.js';
 
 const log = createLogger('autoreply');
 
@@ -72,7 +73,7 @@ function toCdragonUrl(path: string): string {
 
 async function loadEmoteUrls(): Promise<void> {
 	try {
-		const response = await fetch(EMOTES_URL, { signal: AbortSignal.timeout(4_000) });
+		const response = await instrumentedFetch(EMOTES_URL, { signal: AbortSignal.timeout(4_000) });
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
 		const data = (await response.json()) as unknown;

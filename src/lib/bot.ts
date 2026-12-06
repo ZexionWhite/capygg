@@ -2,50 +2,18 @@ import { container, LogLevel, SapphireClient } from '@sapphire/framework';
 import { GatewayIntentBits } from 'discord.js';
 import { prisma } from './prisma.js';
 import { instrumentLogger, telemetry } from './telemetry.js';
-import type { ApiProvider } from './telemetry.js';
 import { stopCronJobs } from './scheduler.js';
 
 container.prisma = prisma;
 
 let client: SapphireClient | null = null;
 let loginPromise: Promise<SapphireClient> | null = null;
-let fetchInstrumented = false;
-
-function instrumentExternalFetch(): void {
-	if (fetchInstrumented) return;
-	fetchInstrumented = true;
-	const originalFetch = globalThis.fetch.bind(globalThis);
-	globalThis.fetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
-		const input = args[0];
-		let provider: ApiProvider | null = null;
-		try {
-			const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-			const hostname = new URL(requestUrl).hostname;
-			if (hostname.endsWith('api.riotgames.com')) provider = 'riot';
-			else if (hostname.endsWith('ddragon.leagueoflegends.com')) provider = 'ddragon';
-			else if (hostname.endsWith('communitydragon.org')) provider = 'communitydragon';
-		} catch {
-			return originalFetch(...args);
-		}
-		if (!provider) return originalFetch(...args);
-		const startedAt = Date.now();
-		let status = 599;
-		try {
-			const response = await originalFetch(...args);
-			status = response.status;
-			return response;
-		} finally {
-			telemetry.recordApiRequest(provider, Date.now() - startedAt, status);
-		}
-	};
-}
 
 function getConfiguredLogLevel(): string {
 	return (process.env.LOG_LEVEL?.trim() || (process.env.NODE_ENV === 'production' ? 'info' : 'debug')).toLowerCase();
 }
 
 function createClient(silentLogs: boolean): SapphireClient {
-	instrumentExternalFetch();
 	const configuredLogLevel = getConfiguredLogLevel();
 	const logLevels: Record<string, LogLevel> = {
 		trace: LogLevel.Trace,

@@ -1,5 +1,6 @@
 import { createLogger } from '../logger.js';
 import { scheduleCronJob } from '../scheduler.js';
+import { instrumentedFetch } from './fetch.js';
 
 const DATA_DRAGON_BASE_URL = 'https://ddragon.leagueoflegends.com';
 const DATA_DRAGON_LOCALE = 'es_AR';
@@ -39,7 +40,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 	try {
-		const response = await fetch(url, { signal: controller.signal });
+		const response = await instrumentedFetch(url, { signal: controller.signal });
 
 		if (!response.ok) {
 			throw new Error(`Data Dragon returned HTTP ${response.status}.`);

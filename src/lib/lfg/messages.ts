@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, Medi
 import { card, divider, text, unixTime } from '../ui.js';
 import { LFG_INTERACTION_IDS, LFG_QUEUES, PREF_INTERACTION_IDS, laneLabel, type LfgQueue } from './constants.js';
 import type { LfgStatus } from './render.js';
+import { CustomEmoji } from '../custom-emojis.js';
 
 /** Lo mínimo de una búsqueda que necesitan los mensajes. */
 export interface LfgMessagePost {
@@ -67,9 +68,9 @@ export function buildLfgContainer(options: {
 		.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${attachmentName}`)))
 		.addActionRowComponents(
 			new ActionRowBuilder<ButtonBuilder>().addComponents(
-				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.joinPrefix}${post.id}`).setLabel('Unirme').setStyle(ButtonStyle.Success).setDisabled(!open),
-				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.leavePrefix}${post.id}`).setLabel('Salir').setStyle(ButtonStyle.Secondary).setDisabled(finished),
-				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.closePrefix}${post.id}`).setLabel('Cerrar búsqueda').setStyle(ButtonStyle.Danger).setDisabled(finished)
+				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.joinPrefix}${post.id}`).setEmoji(CustomEmoji.join).setStyle(ButtonStyle.Secondary).setDisabled(!open),
+				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.leavePrefix}${post.id}`).setEmoji(CustomEmoji.leave).setStyle(ButtonStyle.Secondary).setDisabled(finished),
+				new ButtonBuilder().setCustomId(`${LFG_INTERACTION_IDS.closePrefix}${post.id}`).setEmoji(CustomEmoji.delete).setStyle(ButtonStyle.Secondary).setDisabled(finished)
 			)
 		);
 }
