@@ -14,6 +14,7 @@ import { noticeMessage, v2 } from '../ui.js';
 import { createLogger } from '../logger.js';
 import { scheduleCronJob } from '../scheduler.js';
 import { syncQueuePreferenceRoles } from '../roles.js';
+import { logVerification } from '../logging/index.js';
 
 const logger = createLogger('verification');
 let workerStarted = false;
@@ -39,6 +40,17 @@ async function runVerificationCycle(): Promise<string> {
 			expiresAt: { lt: now }
 		}
 	});
+
+	if (expired.count > 0) {
+		for (let i = 0; i < expired.count; i++) {
+			logVerification({
+				userId: 'unknown',
+				guildId: 'unknown',
+				step: 'EXPIRED',
+				detail: 'Challenge expired before user started'
+			});
+		}
+	}
 
 	const due = await container.prisma.verificationChallenge.findMany({
 		where: {
@@ -73,6 +85,14 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 
 	const region: Region = challenge.region;
 
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'ICON_CHECK',
+		detail: `Checking icon (attempt ${challenge.attempts + 1}/${VERIFICATION.maxAttempts})`,
+		puuid: challenge.puuid
+	});
+
 	let lastError: unknown = null;
 	let summoner: Awaited<ReturnType<typeof riotClient.getSummonerByPuuid>> | null = null;
 
@@ -103,6 +123,14 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 	const reason = lastError
 		? riotErrorMessage(lastError)
 		: `Pasaron ${(VERIFICATION.checkDelayMs * VERIFICATION.maxAttempts) / 60_000} minutos y tu cuenta todavía tiene otro ícono. Revisá que hayas elegido el de la imagen y que el cambio se haya guardado, y volvé a intentarlo desde el panel.`;
+
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'FAIL',
+		detail: reason,
+		puuid: challenge.puuid
+	});
 
 	await notifyFailure(challenge, reason);
 }
@@ -155,6 +183,14 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 			profileIconId: iconId,
 			summonerLevel
 		}
+	});
+
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'SUCCESS',
+		detail: `Icon matched, roles assigned`,
+		puuid: challenge.puuid
 	});
 
 	await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });

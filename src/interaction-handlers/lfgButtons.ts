@@ -4,6 +4,7 @@ import { ButtonInteraction, MessageFlags, PermissionFlagsBits } from 'discord.js
 import { LFG_INTERACTION_IDS, LFG_QUEUES, isLfgQueue } from '../lib/lfg/constants.js';
 import { closePost, joinPost, leavePost, loadPost } from '../lib/lfg/service.js';
 import { noticeMessage } from '../lib/ui.js';
+import { logLfgAction } from '../lib/logging/index.js';
 
 type LfgAction = { action: 'join' | 'leave' | 'close'; postId: number };
 
@@ -48,6 +49,17 @@ export class LfgButtonsHandler extends InteractionHandler {
 		const guild = interaction.guild!;
 		const { result, post } = await joinPost(guild, postId, interaction.user.id);
 
+		if (result === 'joined' && post) {
+			logLfgAction({
+				userId: interaction.user.id,
+				guildId: guild.id,
+				action: 'JOIN',
+				postId,
+				postKind: post.kind as 'LFG' | 'DUO',
+				queue: post.queue
+			});
+		}
+
 		switch (result) {
 			case 'joined': {
 				// Al completarse el grupo se avisa a todos con un mensaje nuevo, porque editar el anterior no genera ping.
@@ -74,7 +86,20 @@ export class LfgButtonsHandler extends InteractionHandler {
 	}
 
 	private async leave(interaction: ButtonInteraction, postId: number) {
-		const result = await leavePost(interaction.guild!, postId, interaction.user.id);
+		const guild = interaction.guild!;
+		const post = await loadPost(postId);
+		const result = await leavePost(guild, postId, interaction.user.id);
+
+		if (result === 'left' && post) {
+			logLfgAction({
+				userId: interaction.user.id,
+				guildId: guild.id,
+				action: 'LEAVE',
+				postId,
+				postKind: post.kind as 'LFG' | 'DUO',
+				queue: post.queue
+			});
+		}
 
 		switch (result) {
 			case 'left':
@@ -91,6 +116,7 @@ export class LfgButtonsHandler extends InteractionHandler {
 	}
 
 	private async close(interaction: ButtonInteraction, postId: number) {
+		const guild = interaction.guild!;
 		const post = await loadPost(postId);
 		if (!post) return interaction.editReply(noticeMessage('error', 'No encontré esa búsqueda.'));
 		if (post.status === 'CLOSED' || post.status === 'EXPIRED') return interaction.editReply(noticeMessage('info', 'Esta búsqueda ya estaba cerrada.'));
@@ -100,7 +126,17 @@ export class LfgButtonsHandler extends InteractionHandler {
 			return interaction.editReply(noticeMessage('warning', 'Solo quien armó la búsqueda puede cerrarla.'));
 		}
 
-		await closePost(interaction.guild!, postId, 'CLOSED');
+		await closePost(guild, postId, 'CLOSED');
+
+		logLfgAction({
+			userId: interaction.user.id,
+			guildId: guild.id,
+			action: 'CLOSE',
+			postId,
+			postKind: post.kind as 'LFG' | 'DUO',
+			queue: post.queue
+		});
+
 		const queue = isLfgQueue(post.queue) ? LFG_QUEUES[post.queue].label : 'partida';
 		return interaction.editReply(noticeMessage('success', `Cerré la búsqueda de **${queue}**.`, 'Búsqueda cerrada'));
 	}

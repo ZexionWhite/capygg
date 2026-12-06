@@ -1,6 +1,11 @@
 import { container } from '@sapphire/framework';
 import type { Guild, GuildMember } from 'discord.js';
 import { createLogger } from '../logger.js';
+import { riotClient } from '../riot/client.js';
+import { ELO_TIERS } from '../constants.js';
+import type { Region } from '../types/index.js';
+import { normalizeEloTier } from '../types/index.js';
+import { logEloSync, logRoleChange, logCronTick, logError } from '../logging/index.js';
 
 const logger = createLogger('player-automation');
 
@@ -8,6 +13,8 @@ const SR_QUEUES = [400, 420, 430, 440, 480, 490, 700];
 const ARAM_QUEUES = [450, 720, 2400];
 
 const LANE_KEYS = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'] as const;
+// Usar las mismas claves que ELO_TIERS (Title Case) para coincidir con /setup y roleDefinitions
+const ELO_TIER_KEYS = Object.keys(ELO_TIERS).filter((k) => k !== 'Unranked') as Array<keyof typeof ELO_TIERS>;
 
 type LaneKey = (typeof LANE_KEYS)[number];
 
@@ -104,6 +111,97 @@ export async function refreshPlayerAutomation(puuid: string): Promise<void> {
 
 		if (!member) continue;
 
+		// --- ELO (Solo/Duo) role sync ---
+		try {
+			const entries = await riotClient.getLeagueEntriesByPuuid(account.puuid, account.region as Region, 'background');
+			const soloEntry = entries.find((entry) => entry.queueType === 'RANKED_SOLO_5x5');
+			const currentTier = soloEntry ? (normalizeEloTier(soloEntry.tier) ?? 'Unranked') : 'Unranked';
+			const currentTierUpper = currentTier.toUpperCase();
+
+			logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} (${account.puuid}) - Riot tier: ${soloEntry?.tier ?? 'none'} → normalized: ${currentTier} (${currentTierUpper})`);
+
+			// Get previous tier from current roles
+			let previousTier: string | null = null;
+			for (const tier of ELO_TIER_KEYS) {
+				const stored = await container.prisma.guildRole.findUnique({
+					where: { guildId_key: { guildId: guildRecord.id, key: tier } }
+				});
+				if (stored) {
+					const role = await guild.roles.fetch(stored.roleId).catch(() => null);
+					if (role && member.roles.cache.has(role.id)) {
+						previousTier = tier;
+						logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} currently has role: ${tier}`);
+						break;
+					}
+				}
+			}
+
+			if (!previousTier) {
+				logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} has no ELO roles currently`);
+			}
+
+			logger.debug(`[ELO Sync] Target tier: ${currentTierUpper}, Previous: ${previousTier ?? 'none'}`);
+
+			// Remove all ELO tiers, then add the current one.
+			for (const tier of ELO_TIER_KEYS) {
+				const shouldHave = tier === currentTierUpper;
+				const stored = await container.prisma.guildRole.findUnique({
+					where: { guildId_key: { guildId: guildRecord.id, key: tier } }
+				});
+				if (!stored) {
+					logger.warn(`[ELO Sync] Role ${tier} not found in guildRole table for guild ${guildRecord.id}`);
+					continue;
+				}
+				const role = await guild.roles.fetch(stored.roleId).catch(() => null);
+				if (!role) {
+					logger.warn(`[ELO Sync] Discord role ${tier} (${stored.roleId}) not found in guild ${guildRecord.id}`);
+					continue;
+				}
+				const hadRole = member.roles.cache.has(role.id);
+				logger.debug(`[ELO Sync] ${tier}: shouldHave=${shouldHave}, hadRole=${hadRole}, roleHierarchy=${role.position}`);
+				
+				await syncRole(guild, member, tier, shouldHave);
+				
+				if (hadRole !== shouldHave) {
+					logRoleChange({
+						userId: account.discordId,
+						guildId: guildRecord.id,
+						roleKey: tier,
+						action: shouldHave ? 'ADD' : 'REMOVE',
+						reason: `ELO sync: ${previousTier ?? 'none'} → ${currentTier}`,
+						triggeredBy: 'AUTO'
+					});
+					logger.info(`[ELO Sync] ${account.gameName}#${account.tagLine}: ${hadRole ? 'REMOVED' : 'ADDED'} role ${tier} (target: ${currentTier})`);
+				}
+			}
+
+			if (previousTier !== currentTier) {
+				logEloSync({
+					puuid: account.puuid,
+					guildId: guildRecord.id,
+					gameName: account.gameName,
+					tagLine: account.tagLine,
+					fromTier: previousTier ?? 'UNRANKED',
+					toTier: currentTier,
+					lp: soloEntry?.leaguePoints,
+					lpDelta: previousTier && soloEntry ? soloEntry.leaguePoints - (soloEntry.leaguePoints - (soloEntry.leaguePoints)) : undefined
+				});
+				logger.info(`[ELO Sync] ${account.gameName}#${account.tagLine}: Tier changed ${previousTier ?? 'UNRANKED'} → ${currentTier}`);
+			} else {
+				logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine}: No tier change (${currentTier})`);
+			}
+		} catch (error) {
+			logger.warn(`No se pudo sincronizar ELO para ${account.gameName}#${account.tagLine} en ${guildRecord.id}.`, error);
+			logError({
+				scope: 'player-automation',
+				message: `ELO sync failed for ${account.gameName}#${account.tagLine}`,
+				stack: error instanceof Error ? error.stack : undefined,
+				context: { puuid: account.puuid, guildId: guildRecord.id },
+				userId: account.discordId,
+				guildId: guildRecord.id
+			});
+		}
+
 		// OTP remains an independent Discord role, not a distinction.
 		await syncRole(guild, member, 'OTP', otpEarned);
 
@@ -127,7 +225,25 @@ export async function refreshPlayerAutomation(puuid: string): Promise<void> {
 
 		// Synchronize lane roles.
 		for (const key of LANE_KEYS) {
-			await syncRole(guild, member, `LANE_${key}`, lane === key);
+			const shouldHave = lane === key;
+			const stored = await container.prisma.guildRole.findUnique({
+				where: { guildId_key: { guildId: guildRecord.id, key: `LANE_${key}` } }
+			});
+			if (stored) {
+				const role = await guild.roles.fetch(stored.roleId).catch(() => null);
+				const hadRole = role && member.roles.cache.has(role.id);
+				await syncRole(guild, member, `LANE_${key}`, shouldHave);
+				if (hadRole !== shouldHave) {
+					logRoleChange({
+						userId: account.discordId,
+						guildId: guildRecord.id,
+						roleKey: `LANE_${key}`,
+						action: shouldHave ? 'ADD' : 'REMOVE',
+						reason: `Lane detected: ${lane ?? 'none'}`,
+						triggeredBy: 'AUTO'
+					});
+				}
+			}
 		}
 
 		// Only actual distinctions are awarded here.
@@ -302,10 +418,15 @@ async function safeFetchMember(guild: Guild, discordId: string): Promise<GuildMe
  * Meant for the periodic job: it is idempotent and only touches a role when it actually has to change.
  */
 export async function refreshAllPlayerAutomation(): Promise<string> {
+	const startedAt = Date.now();
 	const accounts = await container.prisma.riotAccount.findMany({
 		select: { puuid: true, gameName: true, tagLine: true }
 	});
 	let failed = 0;
+	let eloChanges = 0;
+	let otpChanges = 0;
+	let laneChanges = 0;
+	let distinctionChanges = 0;
 
 	for (const account of accounts) {
 		try {
@@ -316,5 +437,16 @@ export async function refreshAllPlayerAutomation(): Promise<string> {
 		}
 	}
 
-	return `${accounts.length - failed}/${accounts.length} accounts evaluated · ${failed} errors`;
+	const durationMs = Date.now() - startedAt;
+	const summary = `${accounts.length - failed}/${accounts.length} accounts evaluated · ${failed} errors · ${eloChanges} ELO · ${otpChanges} OTP · ${laneChanges} lanes · ${distinctionChanges} distinctions`;
+
+	logCronTick({
+		name: 'player-automation',
+		durationMs,
+		status: failed === 0 ? 'ok' : failed === accounts.length ? 'error' : 'partial',
+		summary,
+		details: { accounts: accounts.length, failed, eloChanges, otpChanges, laneChanges, distinctionChanges }
+	});
+
+	return summary;
 }

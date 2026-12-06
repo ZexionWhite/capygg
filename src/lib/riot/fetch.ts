@@ -30,12 +30,12 @@ export async function instrumentedFetch(url: string, init?: RequestInit): Promis
 		const response = await fetch(url, init);
 		const status = response.status;
 		if (provider !== 'other') {
-			telemetry.recordApiRequest(provider, Date.now() - startedAt, status);
+			telemetry.recordApiRequest(provider, Date.now() - startedAt, status, new URL(url).pathname);
 		}
 		return response;
 	} catch (error) {
 		if (provider !== 'other') {
-			telemetry.recordApiRequest(provider, Date.now() - startedAt, 599);
+			telemetry.recordApiRequest(provider, Date.now() - startedAt, 599, new URL(url).pathname);
 		}
 		throw error;
 	}
@@ -61,10 +61,10 @@ export async function discordFetch(url: string, init?: RequestInit): Promise<Res
 	const startedAt = Date.now();
 	try {
 		const response = await fetch(url, init);
-		telemetry.recordApiRequest('discord', Date.now() - startedAt, response.status);
+		telemetry.recordApiRequest('discord', Date.now() - startedAt, response.status, new URL(url).pathname);
 		return response;
 	} catch (error) {
-		telemetry.recordApiRequest('discord', Date.now() - startedAt, 599);
+		telemetry.recordApiRequest('discord', Date.now() - startedAt, 599, new URL(url).pathname);
 		throw error;
 	}
 }

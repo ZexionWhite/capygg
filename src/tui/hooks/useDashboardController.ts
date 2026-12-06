@@ -2,13 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp, useInput } from 'ink';
 import { stopBot } from '../../lib/bot.js';
 import { getCronJobs, runCronJob, type CronJobSnapshot } from '../../lib/scheduler.js';
-import type { LogEntry } from '../../lib/telemetry.js';
+import type { LogEvent } from '../../lib/logging/events.js';
 import { getCronPresentation } from '../cron-presentation.js';
 import { fetchGuildMemberStats, type AccountRow, type GuildRow } from '../data.js';
-import { NAV, type LogFilter, type Page } from '../navigation.js';
+import { NAV, type Page } from '../navigation.js';
+import type { LogFilter } from '../../lib/logging/events.js';
+import { logStore } from '../../lib/logging/store.js';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 interface DashboardControllerInput {
-	logs: LogEntry[];
+	logs: LogEvent[];
 	accounts: AccountRow[];
 	guilds: GuildRow[];
 	crons: CronJobSnapshot[];
@@ -37,16 +42,23 @@ export function useDashboardController({
 	const { exit } = useApp();
 	const [page, setPage] = useState<Page>('overview');
 	const [logFilter, setLogFilter] = useState<LogFilter>('all');
+	const [logTypeFilter, setLogTypeFilter] = useState<LogEvent['type'] | 'all'>('all');
+	const [logGuildFilter, setLogGuildFilter] = useState<string | 'all'>('all');
+	const [logUserFilter, setLogUserFilter] = useState<string | 'all'>('all');
+	const [logTimeFilter, setLogTimeFilter] = useState<'all' | '1h' | '6h' | '24h'>('all');
+	const [expandedLogIndex, setExpandedLogIndex] = useState<number | null>(null);
 	const [search, setSearch] = useState('');
 	const [searchMode, setSearchMode] = useState(false);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const [paletteIndex, setPaletteIndex] = useState(0);
 	const [paletteQuery, setPaletteQuery] = useState('');
 	const [selectedIndex, setSelectedIndex] = useState(0);
-	const [confirm, setConfirm] = useState<'quit' | 'cron' | null>(null);
+	const [confirm, setConfirm] = useState<'quit' | 'cron' | 'accountAction' | null>(null);
 	const [guildFetchBusy, setGuildFetchBusy] = useState(false);
 	const [filterText, setFilterText] = useState('');
 	const [shutdownBusy, setShutdownBusy] = useState(false);
+	const [accountDetail, setAccountDetail] = useState<AccountRow | null>(null);
+	const [accountAction, setAccountAction] = useState<'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData' | null>(null);
 
 	useEffect(() => {
 		if (page === 'users' || page === 'accounts' || page === 'guilds' || page === 'database') {
@@ -54,21 +66,25 @@ export function useDashboardController({
 		}
 	}, [page, refresh]);
 
-	const filteredLogs = useMemo(
-		() =>
-			logs.filter((entry) => {
-				const levelMatch =
-					logFilter === 'all' ||
-					entry.level === logFilter ||
-					(logFilter === 'error' && entry.level === 'fatal') ||
-					(logFilter === 'debug' && entry.level === 'trace');
+	const filteredLogs = useMemo(() => {
+		const now = Date.now();
+		const timeFilters: Record<'all' | '1h' | '6h' | '24h', number> = {
+			all: 0,
+			'1h': now - 60 * 60 * 1000,
+			'6h': now - 6 * 60 * 60 * 1000,
+			'24h': now - 24 * 60 * 60 * 1000,
+		};
 
-				const textMatch = !filterText || `${entry.scope} ${entry.message}`.toLowerCase().includes(filterText.toLowerCase());
+		const since = timeFilters[logTimeFilter];
 
-				return levelMatch && textMatch;
-			}),
-		[logs, logFilter, filterText]
-	);
+		return logStore.query({
+			types: logTypeFilter === 'all' ? undefined : [logTypeFilter],
+			guildId: logGuildFilter === 'all' ? undefined : logGuildFilter,
+			userId: logUserFilter === 'all' ? undefined : logUserFilter,
+			since,
+			limit: 2000,
+		});
+	}, [logs, logTypeFilter, logGuildFilter, logUserFilter, logTimeFilter]);
 
 	const visibleAccounts = useMemo(
 		() =>
@@ -118,7 +134,7 @@ export function useDashboardController({
 
 	useEffect(() => {
 		setSelectedIndex(0);
-	}, [filterText, logFilter, page]);
+	}, [filterText, logFilter, logTypeFilter, logGuildFilter, logUserFilter, logTimeFilter, page]);
 
 	const navigate = useCallback((nextPage: Page) => {
 		setPage(nextPage);
@@ -155,6 +171,32 @@ export function useDashboardController({
 		setCrons(getCronJobs());
 	}, [visibleCrons, selectedIndex]);
 
+	const executeAccountAction = useCallback(async (puuid: string, action: 'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData') => {
+		setNotice(`Executing ${action} for ${puuid.slice(0, 8)}…`);
+		try {
+			if (action === 'unlink') {
+				await fetch(`/api/tui/accounts/${puuid}/unlink`, { method: 'POST' });
+				setNotice('Account unlinked successfully');
+			} else if (action === 'forceSync') {
+				await fetch(`/api/tui/accounts/${puuid}/sync`, { method: 'POST' });
+				setNotice('Force sync requested');
+			} else if (action === 'forceRoles') {
+				await fetch(`/api/tui/accounts/${puuid}/roles`, { method: 'POST' });
+				setNotice('Force roles sync requested');
+			} else if (action === 'forceMastery') {
+				await fetch(`/api/tui/accounts/${puuid}/mastery`, { method: 'POST' });
+				setNotice('Force mastery sync requested');
+			} else if (action === 'deleteData') {
+				await fetch(`/api/tui/accounts/${puuid}/data`, { method: 'DELETE' });
+				setNotice('Account data deleted');
+			}
+			void refresh(true);
+			setAccountDetail(null);
+		} catch (error) {
+			setNotice(`Action failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}, [refresh]);
+
 	const fetchGuild = useCallback(async () => {
 		const guild = visibleGuilds[selectedIndex];
 
@@ -178,7 +220,7 @@ export function useDashboardController({
 		}
 	}, [visibleGuilds, selectedIndex, guildFetchBusy]);
 	useInput(
-		(input, key) => {
+		async (input, key) => {
 			if (key.ctrl && input.toLowerCase() === 'c') {
 				setConfirm('quit');
 				return;
@@ -238,8 +280,14 @@ export function useDashboardController({
 				if (input.toLowerCase() === 'y') {
 					if (confirm === 'quit') void quit();
 					if (confirm === 'cron') void executeCron();
+					if (confirm === 'accountAction' && accountDetail && accountAction) {
+						void executeAccountAction(accountDetail.puuid, accountAction);
+						setConfirm(null);
+						setAccountAction(null);
+					}
 				} else if (input.toLowerCase() === 'n' || key.escape) {
 					setConfirm(null);
+					setAccountAction(null);
 				}
 
 				return;
@@ -253,6 +301,10 @@ export function useDashboardController({
 			}
 
 			if (key.escape) {
+				if (accountDetail && page === 'accounts') {
+					setAccountDetail(null);
+					return;
+				}
 				navigate('overview');
 				return;
 			}
@@ -316,6 +368,55 @@ export function useDashboardController({
 				return;
 			}
 
+			if (input === 't' && page === 'logs') {
+				const types: (LogEvent['type'] | 'all')[] = ['all', 'COMMAND', 'ROLE_CHANGE', 'ELO_SYNC', 'API_BATCH', 'CRON_TICK', 'VERIFICATION', 'LFG_ACTION', 'ERROR'];
+				setLogTypeFilter((value) => types[(types.indexOf(value) + 1) % types.length]!);
+				return;
+			}
+
+			if (input === 'g' && page === 'logs') {
+				const stats = logStore.getStats();
+				const guilds = ['all', ...Object.keys(stats.byGuild).sort()];
+				setLogGuildFilter((value) => guilds[(guilds.indexOf(value) + 1) % guilds.length]!);
+				return;
+			}
+
+			if (input === 'u' && page === 'logs') {
+				// Toggle user filter between all and selected user
+				const stats = logStore.getStats();
+				const users = ['all', ...Object.keys(stats.byUser).sort()];
+				setLogUserFilter((value) => users[(users.indexOf(value) + 1) % users.length]!);
+				return;
+			}
+
+			if (input === 'y' && page === 'logs') {
+				const timeFilters: ('all' | '1h' | '6h' | '24h')[] = ['all', '1h', '6h', '24h'];
+				setLogTimeFilter((value) => timeFilters[(timeFilters.indexOf(value) + 1) % timeFilters.length]!);
+				return;
+			}
+
+			if (input === ' ' && page === 'logs') {
+				// Toggle expanded log
+				setExpandedLogIndex((current) => (current === selectedIndex ? null : selectedIndex));
+				return;
+			}
+
+			if ((input === 'x' || input === 'X') && page === 'logs') {
+				// Copy last 200 logs to temp file
+				const json = logStore.exportJson(200);
+				const path = join(tmpdir(), 'capygg-logs.json');
+				await writeFile(path, json).then(() => setNotice(`Saved last 200 logs to ${path}`)).catch(() => setNotice('Failed to write file'));
+				return;
+			}
+
+			if ((input === 'X' || input === 'e') && page === 'logs' && key.shift) {
+				// Export all filtered logs as JSONL
+				const jsonl = logStore.exportJsonl({ types: logTypeFilter === 'all' ? undefined : [logTypeFilter], guildId: logGuildFilter === 'all' ? undefined : logGuildFilter, userId: logUserFilter === 'all' ? undefined : logUserFilter });
+				const path = join(tmpdir(), 'capygg-logs.jsonl');
+				await writeFile(path, jsonl).then(() => setNotice(`Exported ${jsonl.split('\n').length} logs to ${path}`)).catch(() => setNotice('Failed to write file'));
+				return;
+			}
+
 			if (input === 'e' && page === 'crons') {
 				setConfirm('cron');
 				return;
@@ -323,6 +424,48 @@ export function useDashboardController({
 
 			if (input === 'f' && page === 'guilds') {
 				void fetchGuild();
+				return;
+			}
+
+			// Account detail view
+			if (accountDetail && page === 'accounts') {
+				if (input === 'u') { // Unlink
+					setAccountAction('unlink');
+					setConfirm('accountAction');
+					return;
+				}
+				if (input === 's') { // Force sync
+					setAccountAction('forceSync');
+					setConfirm('accountAction');
+					return;
+				}
+				if (input === 'o') { // Force roles sync
+					setAccountAction('forceRoles');
+					setConfirm('accountAction');
+					return;
+				}
+				if (input === 'm') { // Force mastery sync
+					setAccountAction('forceMastery');
+					setConfirm('accountAction');
+					return;
+				}
+				if (input === 'd') { // Delete data
+					setAccountAction('deleteData');
+					setConfirm('accountAction');
+					return;
+				}
+				if (key.escape) {
+					setAccountDetail(null);
+					return;
+				}
+				return;
+			}
+
+			// Open account detail
+			if (!accountDetail && (page === 'accounts' || page === 'users') && input === '\r') {
+				const list = page === 'accounts' ? visibleAccounts : visibleAccounts;
+				const account = list[selectedIndex];
+				if (account) setAccountDetail(account);
 				return;
 			}
 
@@ -344,6 +487,11 @@ export function useDashboardController({
 	return {
 		page,
 		logFilter,
+		logTypeFilter,
+		logGuildFilter,
+		logUserFilter,
+		logTimeFilter,
+		expandedLogIndex,
 		search,
 		searchMode,
 		paletteOpen,
@@ -356,6 +504,8 @@ export function useDashboardController({
 		visibleAccounts,
 		visibleGuilds,
 		visibleCrons,
-		paletteItems
+		paletteItems,
+		accountDetail,
+		accountAction
 	};
 }

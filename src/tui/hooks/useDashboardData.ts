@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { startBot } from '../../lib/bot.js';
 import { getCronJobs, type CronJobSnapshot } from '../../lib/scheduler.js';
 import { telemetry, type LogEntry } from '../../lib/telemetry.js';
+import { logStore } from '../../lib/logging/store.js';
+import type { LogEvent } from '../../lib/logging/events.js';
 import {
 	getMetricsSnapshot,
 	loadAccounts,
@@ -20,7 +22,8 @@ import {
 export function useDashboardData(setNotice: (message: string) => void) {
 	const [botReady, setBotReady] = useState(false);
 	const [botError, setBotError] = useState<string | null>(null);
-	const [logs, setLogs] = useState<LogEntry[]>(telemetry.getLogs());
+	const [logs, setLogs] = useState<LogEvent[]>(logStore.getAll());
+	const [legacyLogs, setLegacyLogs] = useState<LogEntry[]>(telemetry.getLogs());
 	const [overview, setOverview] = useState<OverviewData | null>(null);
 	const [accounts, setAccounts] = useState<AccountRow[]>([]);
 	const [guilds, setGuilds] = useState<GuildRow[]>([]);
@@ -55,25 +58,19 @@ export function useDashboardData(setNotice: (message: string) => void) {
 
 	useEffect(() => {
 		let mounted = true;
-		let logRefreshTimer: NodeJS.Timeout | undefined;
 
-		const onLog = () => {
+		const onEvent = () => {
 			if (!mounted) return;
-
-			if (logRefreshTimer) clearTimeout(logRefreshTimer);
-
-			logRefreshTimer = setTimeout(() => {
-				if (!mounted) return;
-
-				const nextLogs = telemetry.getLogs();
-
-				setLogs((current) =>
-					current.length === nextLogs.length && current[current.length - 1]?.id === nextLogs[nextLogs.length - 1]?.id ? current : nextLogs
-				);
-			}, 120);
+			const nextLogs = logStore.getAll();
+			setLogs((current) =>
+				current.length === nextLogs.length && current[current.length - 1]?.timestamp === nextLogs[nextLogs.length - 1]?.timestamp
+					? current
+					: nextLogs
+			);
+			setLegacyLogs(telemetry.getLogs());
 		};
 
-		telemetry.on('log', onLog);
+		logStore.on('event', onEvent);
 
 		void startBot({ silentLogs: true })
 			.then(() => {
@@ -97,10 +94,7 @@ export function useDashboardData(setNotice: (message: string) => void) {
 		return () => {
 			mounted = false;
 			clearInterval(interval);
-
-			if (logRefreshTimer) clearTimeout(logRefreshTimer);
-
-			telemetry.off('log', onLog);
+			logStore.off('event', onEvent);
 		};
 	}, [refresh]);
 
@@ -114,5 +108,5 @@ export function useDashboardData(setNotice: (message: string) => void) {
 		};
 	}, []);
 
-	return { botReady, botError, logs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh };
+	return { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh };
 }

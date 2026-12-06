@@ -39,12 +39,16 @@ export function CommandPalette({
 	);
 }
 
-export function ConfirmPrompt({ confirm, cronName }: { confirm: 'quit' | 'cron'; cronName: string | undefined }) {
+export function ConfirmPrompt({ confirm, cronName, accountAction, accountName }: { confirm: 'quit' | 'cron' | 'accountAction'; cronName?: string; accountAction?: string; accountName?: string }) {
+	const message = confirm === 'quit'
+		? 'Stop the bot and exit? [y/N]'
+		: confirm === 'cron'
+			? `Execute ${cronName ?? 'selected cron'} now? [y/N]`
+			: `Execute ${accountAction ?? 'action'} on ${accountName ?? 'selected account'}? [y/N]`;
+
 	return (
 		<Box borderStyle="round" borderColor={C.yellow} paddingX={1}>
-			<Text color={C.yellow} bold>
-				{confirm === 'quit' ? 'Stop the bot and exit? [y/N]' : `Execute ${cronName ?? 'selected cron'} now? [y/N]`}
-			</Text>
+			<Text color={C.yellow} bold>{message}</Text>
 		</Box>
 	);
 }

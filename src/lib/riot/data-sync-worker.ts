@@ -3,6 +3,7 @@ import { createLogger } from '../logger.js';
 import { refreshAllPlayerAutomation } from '../player/automation.js';
 import { scheduleCronJob } from '../scheduler.js';
 import { syncChampionMasteries, syncMatchBackfill, syncMatchHistory } from './data-sync.js';
+import { telemetry } from '../telemetry.js';
 
 const logger = createLogger('riot.data-worker');
 
@@ -45,7 +46,15 @@ export function startRiotDataWorkers(): void {
 		{ runOnStart: true }
 	);
 
-	logger.info('Champion mastery, match history, match backfill and player automation workers started.');
+	// Emit API batch summaries every 30 seconds for structured logging
+	scheduleCronJob(
+		'telemetry-batch-summary',
+		'*/30 * * * * *',
+		async () => { telemetry.emitBatchSummaries(); },
+		{ runOnStart: false }
+	);
+
+	logger.info('Champion mastery, match history, match backfill, player automation and telemetry workers started.');
 }
 
 async function runMasterySync(): Promise<string> {

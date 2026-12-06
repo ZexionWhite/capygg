@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { logApiBatch } from './logging/index.js';
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 export type ApiProvider = 'riot' | 'discord' | 'ddragon' | 'communitydragon';
@@ -31,6 +32,7 @@ interface ApiRequestRecord {
 	timestamp: number;
 	durationMs: number;
 	status: number;
+	endpoint: string;
 }
 
 const MAX_LOGS = 500;
@@ -62,11 +64,11 @@ class Telemetry extends EventEmitter {
 		return [...this.logs];
 	}
 
-	public recordApiRequest(provider: ApiProvider, durationMs: number, status: number): void {
+	public recordApiRequest(provider: ApiProvider, durationMs: number, status: number, endpoint = 'unknown'): void {
 		const now = Date.now();
 		const records = this.requests.get(provider)!;
 		const totals = this.totals.get(provider)!;
-		records.push({ timestamp: now, durationMs, status });
+		records.push({ timestamp: now, durationMs, status, endpoint });
 		while (records.length && now - records[0]!.timestamp > WINDOW_MS) records.shift();
 		totals.total++;
 		if (status >= 400) totals.errors++;
@@ -119,6 +121,39 @@ class Telemetry extends EventEmitter {
 
 	public getCommandCount(): number {
 		return this.commandCount;
+	}
+
+	/** Emit batch summaries for all providers (call periodically, e.g. every 30s). */
+	public emitBatchSummaries(): void {
+		const now = Date.now();
+		for (const provider of providers) {
+			const records = this.requests.get(provider)!;
+			const totals = this.totals.get(provider)!;
+
+			if (totals.total === 0) continue;
+
+			const recent = records.filter((r) => now - r.timestamp <= 30_000);
+			if (recent.length === 0) continue;
+
+			const ok = recent.filter((r) => r.status < 400).length;
+			const rateLimited = recent.filter((r) => r.status === 429).length;
+			const errors = recent.filter((r) => r.status >= 400).length;
+			const latencies = recent.map((r) => r.durationMs).sort((a, b) => a - b);
+			const avgLatency = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0;
+			const p95Latency = latencies.length ? latencies[Math.min(latencies.length - 1, Math.ceil(latencies.length * 0.95) - 1)] : 0;
+			const endpoints = [...new Set(recent.map((r) => r.endpoint))];
+
+			logApiBatch({
+				provider,
+				requests: recent.length,
+				ok,
+				rateLimited,
+				errors,
+				avgLatencyMs: avgLatency,
+				p95LatencyMs: p95Latency,
+				endpoints
+			});
+		}
 	}
 }
 

@@ -32,7 +32,7 @@ export default function App() {
 	const terminalSize = useTerminalSize();
 	const { maxListRows, maxCronRows, sidebarWidth, accountColumnWidths } = getLayout(terminalSize);
 
-	const { botReady, botError, logs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh } =
+	const { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh } =
 		useDashboardData(setNotice);
 	const completion = useCronCompletion(crons);
 	const ui = useDashboardController({ logs, accounts, guilds, crons, setGuilds, setCrons, refresh, setNotice, maxListRows });
@@ -60,15 +60,20 @@ export default function App() {
 	const renderPage = () => {
 		switch (ui.page) {
 			case 'overview':
-				return <OverviewPage data={overview} logs={logs} maxLogRows={Math.max(2, Math.min(12, terminalSize.rows - 22))} />;
+				return <OverviewPage data={overview} logs={legacyLogs} maxLogRows={Math.max(2, Math.min(12, terminalSize.rows - 22))} />;
 			case 'logs':
 				return (
 					<LogsPage
 						logFilter={ui.logFilter}
+						logTypeFilter={ui.logTypeFilter}
+						logGuildFilter={ui.logGuildFilter}
+						logUserFilter={ui.logUserFilter}
+						logTimeFilter={ui.logTimeFilter}
 						filteredLogs={ui.filteredLogs}
 						filterText={ui.filterText}
 						maxListRows={maxListRows}
 						selectedIndex={ui.selectedIndex}
+						expandedLogIndex={ui.expandedLogIndex}
 					/>
 				);
 			case 'users':
@@ -79,6 +84,8 @@ export default function App() {
 						accountColumnWidths={accountColumnWidths}
 						selectedIndex={ui.selectedIndex}
 						maxListRows={maxListRows}
+						accountDetail={ui.accountDetail}
+						accountAction={ui.accountAction}
 					/>
 				);
 			case 'accounts':
@@ -88,6 +95,8 @@ export default function App() {
 						accountColumnWidths={accountColumnWidths}
 						selectedIndex={ui.selectedIndex}
 						maxListRows={maxListRows}
+						accountDetail={ui.accountDetail}
+						accountAction={ui.accountAction}
 					/>
 				);
 			case 'guilds':
@@ -147,7 +156,7 @@ export default function App() {
 
 			{ui.paletteOpen && <CommandPalette paletteQuery={ui.paletteQuery} paletteItems={ui.paletteItems} paletteIndex={ui.paletteIndex} />}
 
-			{ui.confirm && <ConfirmPrompt confirm={ui.confirm} cronName={ui.visibleCrons[ui.selectedIndex]?.name} />}
+			{ui.confirm && <ConfirmPrompt confirm={ui.confirm} cronName={ui.visibleCrons[ui.selectedIndex]?.name} accountAction={ui.accountAction ?? undefined} accountName={ui.accountDetail?.gameName + '#' + ui.accountDetail?.tagLine} />}
 
 			<StatusBar botReady={botReady} botError={botError} metrics={metrics} />
 		</Box>
