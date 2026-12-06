@@ -13,8 +13,9 @@ const SR_QUEUES = [400, 420, 430, 440, 480, 490, 700];
 const ARAM_QUEUES = [450, 720, 2400];
 
 const LANE_KEYS = ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'] as const;
-// Usar las mismas claves que ELO_TIERS (Title Case) para coincidir con /setup y roleDefinitions
-const ELO_TIER_KEYS = Object.keys(ELO_TIERS).filter((k) => k !== 'Unranked') as Array<keyof typeof ELO_TIERS>;
+// Mismas claves que ELO_TIERS (Title Case) y que /setup / roleDefinitions. Incluye Unranked: la verificación
+// también asigna ese rol, así que acá hay que poder quitarlo cuando la persona empieza a rankear.
+const ELO_TIER_KEYS = Object.keys(ELO_TIERS) as Array<keyof typeof ELO_TIERS>;
 
 type LaneKey = (typeof LANE_KEYS)[number];
 
@@ -115,10 +116,10 @@ export async function refreshPlayerAutomation(puuid: string): Promise<void> {
 		try {
 			const entries = await riotClient.getLeagueEntriesByPuuid(account.puuid, account.region as Region, 'background');
 			const soloEntry = entries.find((entry) => entry.queueType === 'RANKED_SOLO_5x5');
+			// normalizeEloTier devuelve la key de ELO_TIERS (Title Case), que es la misma que guarda GuildRole.
 			const currentTier = soloEntry ? (normalizeEloTier(soloEntry.tier) ?? 'Unranked') : 'Unranked';
-			const currentTierUpper = currentTier.toUpperCase();
 
-			logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} (${account.puuid}) - Riot tier: ${soloEntry?.tier ?? 'none'} → normalized: ${currentTier} (${currentTierUpper})`);
+			logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} (${account.puuid}) - Riot tier: ${soloEntry?.tier ?? 'none'} → normalized: ${currentTier}`);
 
 			// Get previous tier from current roles
 			let previousTier: string | null = null;
@@ -140,11 +141,11 @@ export async function refreshPlayerAutomation(puuid: string): Promise<void> {
 				logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} has no ELO roles currently`);
 			}
 
-			logger.debug(`[ELO Sync] Target tier: ${currentTierUpper}, Previous: ${previousTier ?? 'none'}`);
+			logger.debug(`[ELO Sync] Target tier: ${currentTier}, Previous: ${previousTier ?? 'none'}`);
 
 			// Remove all ELO tiers, then add the current one.
 			for (const tier of ELO_TIER_KEYS) {
-				const shouldHave = tier === currentTierUpper;
+				const shouldHave = tier === currentTier;
 				const stored = await container.prisma.guildRole.findUnique({
 					where: { guildId_key: { guildId: guildRecord.id, key: tier } }
 				});

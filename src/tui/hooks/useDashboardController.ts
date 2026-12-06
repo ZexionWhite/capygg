@@ -58,6 +58,8 @@ export function useDashboardController({
 	const [filterText, setFilterText] = useState('');
 	const [shutdownBusy, setShutdownBusy] = useState(false);
 	const [accountDetail, setAccountDetail] = useState<AccountRow | null>(null);
+	// Accounts y Users comparten el mismo detalle expandido, así que Enter/Esc/acciones valen para ambas.
+	const isAccountPage = page === 'accounts' || page === 'users';
 	const [accountAction, setAccountAction] = useState<'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData' | null>(null);
 
 	useEffect(() => {
@@ -138,6 +140,7 @@ export function useDashboardController({
 
 	const navigate = useCallback((nextPage: Page) => {
 		setPage(nextPage);
+		setAccountDetail(null);
 		setSelectedIndex(0);
 		setFilterText('');
 		setSearch('');
@@ -301,7 +304,7 @@ export function useDashboardController({
 			}
 
 			if (key.escape) {
-				if (accountDetail && page === 'accounts') {
+				if (accountDetail && isAccountPage) {
 					setAccountDetail(null);
 					return;
 				}
@@ -428,7 +431,7 @@ export function useDashboardController({
 			}
 
 			// Account detail view
-			if (accountDetail && page === 'accounts') {
+			if (accountDetail && isAccountPage) {
 				if (input === 'u') { // Unlink
 					setAccountAction('unlink');
 					setConfirm('accountAction');
@@ -462,7 +465,7 @@ export function useDashboardController({
 			}
 
 			// Open account detail
-			if (!accountDetail && (page === 'accounts' || page === 'users') && input === '\r') {
+			if (!accountDetail && isAccountPage && input === '\r') {
 				const list = page === 'accounts' ? visibleAccounts : visibleAccounts;
 				const account = list[selectedIndex];
 				if (account) setAccountDetail(account);
