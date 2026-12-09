@@ -130,3 +130,19 @@ export function championKeysById(version: string): Promise<Map<number, string>> 
 		return keys;
 	});
 }
+
+/** ID numérico del campeón -> clases de Data Dragon (ej. `64` -> `["Assassin", "Fighter"]`). La primera es la principal. */
+export function championTagsById(version: string): Promise<Map<number, string[]>> {
+	return cachedStatic(`champion-tags:${version}`, async () => {
+		const tags = new Map<number, string[]>();
+		const json = (await fetchJson(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`)) as {
+			data?: Record<string, { key?: string; tags?: unknown }>;
+		} | null;
+
+		for (const champion of Object.values(json?.data ?? {})) {
+			const numeric = Number(champion.key);
+			if (Number.isInteger(numeric) && Array.isArray(champion.tags)) tags.set(numeric, champion.tags.filter((tag): tag is string => typeof tag === 'string'));
+		}
+		return tags;
+	});
+}

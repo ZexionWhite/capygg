@@ -74,7 +74,7 @@ function commandsPage(context: HelpContext): string {
 		'### Comandos',
 		'`/profile` — tu perfil de LoL o el de otro miembro: rango, campeones y últimas partidas.',
 		'`/leaderboard` — el ranking del servidor en Solo/Duo, Flex o TFT.',
-		'`/nowlive` — quién del servidor está en partida ahora mismo, o la partida completa de un miembro.',
+		'`/nowlive` — quién del servidor está en partida ahora mismo, o la partida completa de un miembro: los 10 jugadores con su línea y su elo, y el promedio de la partida.',
 		'`/lfg` — publicá que buscás gente para jugar (Solo/Duo, Flex, Normals, ARAM, Arena o personalizada) y avisá a quienes juegan esa cola.',
 		'`/duo` — buscá dúo: lo publico y aviso por mensaje directo a quienes encajan por rango y rol.',
 		'`/challenges` — tus desafíos de la semana: cuáles completaste y cuánto te falta.',

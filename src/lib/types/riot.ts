@@ -102,6 +102,9 @@ export interface RiotActiveGameParticipant {
 	/** `Nombre#TAG`. Los bots no lo traen. */
 	riotId?: string;
 	bot?: boolean;
+	/** Hechizos de invocador (el Smite es el 11). */
+	spell1Id?: number;
+	spell2Id?: number;
 }
 
 /** Partida en vivo de un jugador (Spectator-V5). */
