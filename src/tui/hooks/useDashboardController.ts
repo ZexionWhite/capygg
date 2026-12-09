@@ -11,6 +11,7 @@ import { logStore } from '../../lib/logging/store.js';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { runAccountAction, type AccountAction } from '../account-actions.js';
 
 interface DashboardControllerInput {
 	logs: LogEvent[];
@@ -60,7 +61,7 @@ export function useDashboardController({
 	const [accountDetail, setAccountDetail] = useState<AccountRow | null>(null);
 	// Accounts y Users comparten el mismo detalle expandido, así que Enter/Esc/acciones valen para ambas.
 	const isAccountPage = page === 'accounts' || page === 'users';
-	const [accountAction, setAccountAction] = useState<'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData' | null>(null);
+	const [accountAction, setAccountAction] = useState<AccountAction | null>(null);
 
 	useEffect(() => {
 		if (page === 'users' || page === 'accounts' || page === 'guilds' || page === 'database') {
@@ -174,25 +175,10 @@ export function useDashboardController({
 		setCrons(getCronJobs());
 	}, [visibleCrons, selectedIndex]);
 
-	const executeAccountAction = useCallback(async (puuid: string, action: 'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData') => {
+	const executeAccountAction = useCallback(async (puuid: string, action: AccountAction) => {
 		setNotice(`Executing ${action} for ${puuid.slice(0, 8)}…`);
 		try {
-			if (action === 'unlink') {
-				await fetch(`/api/tui/accounts/${puuid}/unlink`, { method: 'POST' });
-				setNotice('Account unlinked successfully');
-			} else if (action === 'forceSync') {
-				await fetch(`/api/tui/accounts/${puuid}/sync`, { method: 'POST' });
-				setNotice('Force sync requested');
-			} else if (action === 'forceRoles') {
-				await fetch(`/api/tui/accounts/${puuid}/roles`, { method: 'POST' });
-				setNotice('Force roles sync requested');
-			} else if (action === 'forceMastery') {
-				await fetch(`/api/tui/accounts/${puuid}/mastery`, { method: 'POST' });
-				setNotice('Force mastery sync requested');
-			} else if (action === 'deleteData') {
-				await fetch(`/api/tui/accounts/${puuid}/data`, { method: 'DELETE' });
-				setNotice('Account data deleted');
-			}
+			setNotice(await runAccountAction(puuid, action));
 			void refresh(true);
 			setAccountDetail(null);
 		} catch (error) {

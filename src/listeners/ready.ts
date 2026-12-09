@@ -11,7 +11,7 @@ import { refreshAllChallenges } from '../lib/challenges/service.js';
 import { expireLfgPosts } from '../lib/lfg/service.js';
 import { scheduleCronJob } from '../lib/scheduler.js';
 
-const logger = createLogger('roles');
+const logger = createLogger('ready');
 
 const dev = process.env.NODE_ENV !== 'production';
 

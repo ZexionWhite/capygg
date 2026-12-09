@@ -1,5 +1,6 @@
 import type { ChatInputCommandDeniedPayload, Events } from '@sapphire/framework';
 import { Listener, UserError } from '@sapphire/framework';
+import { logChatInputCommand } from '../../../lib/logging/command-log.js';
 import { ephemeralNoticeMessage, noticeMessage } from '../../../lib/ui.js';
 
 /** Textos en español para los rechazos más comunes. El resto usa el mensaje que trae el framework. */
@@ -12,6 +13,8 @@ const FRIENDLY_MESSAGES: Record<string, string> = {
 
 export class UserEvent extends Listener<typeof Events.ChatInputCommandDenied> {
 	public override async run({ context, message, identifier }: UserError, { interaction }: ChatInputCommandDeniedPayload) {
+		logChatInputCommand(interaction, { durationMs: 0, success: false, error: `denied: ${identifier}` });
+
 		// `context: { silent: true }` should make UserError silent:
 		// Use cases for this are for example permissions error when running the `eval` command.
 		if (Reflect.get(Object(context), 'silent')) return;

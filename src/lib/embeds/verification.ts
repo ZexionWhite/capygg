@@ -37,16 +37,11 @@ export function buildVerificationPanel(): ContainerBuilder {
 		);
 }
 
-export function buildAlreadyLinkedMessage(gameName: string, tagLine: string, region: string): ContainerBuilder {
-	return card().addTextDisplayComponents(
-		text(
-			[
-				'## Tu cuenta ya está vinculada',
-				`**${gameName}#${tagLine}** · ${region}`,
-				'-# Si querés usar otra cuenta, primero desvinculá esta con `/unlink` y después verificá de nuevo.'
-			].join('\n')
-		)
-	);
+export function buildAlreadyLinkedMessage(gameName: string, tagLine: string, region: string, options: { rolesApplied?: boolean } = {}): ContainerBuilder {
+	const lines = ['## Tu cuenta ya está vinculada', `**${gameName}#${tagLine}** · ${region}`];
+	if (options.rolesApplied) lines.push('Te di tus roles en este servidor. Elegí tus colas con `/preferences`.');
+	lines.push('-# Si querés usar otra cuenta, primero desvinculá esta con `/unlink` y después verificá de nuevo.');
+	return card().addTextDisplayComponents(text(lines.join('\n')));
 }
 
 /** Se muestra cuando la persona ya tiene una verificación corriendo. Permite cancelarla desde ahí mismo. */

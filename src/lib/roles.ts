@@ -1,5 +1,5 @@
 import { container } from '@sapphire/framework';
-import { DiscordAPIError, resolveColor, type Guild, type Role } from 'discord.js';
+import { DiscordAPIError, resolveColor, type Guild, type GuildMember, type Role } from 'discord.js';
 import { ELO_TIERS, LEGACY_ROLE_KEYS, REGIONS } from './constants.js';
 import type { EloTier, Region } from './types/index.js';
 import { createLogger } from './logger.js';
@@ -138,21 +138,37 @@ async function fetchRole(guild: Guild, roleId: string): Promise<Role | null> {
 	}
 }
 
-/** Removes every role managed by CapyGG from a member when their Riot account is unlinked. */
-export async function removeManagedPlayerRoles(guild: Guild, member: import('discord.js').GuildMember): Promise<number> {
+export interface ManagedRoleRemoval {
+	/** Roles que se le sacaron a la persona. */
+	removed: number;
+	/** Keys de los roles que no se pudieron sacar (jerarquía, permisos, Discord caído...). */
+	failed: string[];
+}
+
+/**
+ * Saca todos los roles que gestiona CapyGG de un miembro cuando se desvincula su cuenta de Riot.
+ * Un rol que falla no corta el resto: se intenta con todos y los que no salieron quedan en `failed`.
+ */
+export async function removeManagedPlayerRoles(guild: Guild, member: GuildMember): Promise<ManagedRoleRemoval> {
 	const storedRoles = await container.prisma.guildRole.findMany({
 		where: { guildId: guild.id, kind: { in: ['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION'] } }
 	});
-	let removed = 0;
-	for (const stored of storedRoles) {
-		const role = await fetchRole(guild, stored.roleId);
-		if (!role || !member.roles.cache.has(role.id)) continue;
-		await member.roles.remove(role);
-		removed++;
-	}
-	return removed;
-}
+	const result: ManagedRoleRemoval = { removed: 0, failed: [] };
 
+	for (const stored of storedRoles) {
+		try {
+			const role = await fetchRole(guild, stored.roleId);
+			if (!role || !member.roles.cache.has(role.id)) continue;
+			await member.roles.remove(role, 'CapyGG: cuenta de Riot desvinculada');
+			result.removed++;
+		} catch (error) {
+			result.failed.push(stored.key);
+			logger.warn(`${guild.id}: no pude sacar el rol ${stored.key} (${stored.roleId}) a ${member.id}.`, error);
+		}
+	}
+
+	return result;
+}
 
 /** Aplica las colas elegidas por la persona (y su preferencia de pings de LFG) como roles. */
 export async function syncQueuePreferenceRoles(guild: Guild, discordId: string): Promise<void> {

@@ -1,9 +1,10 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { InteractionHandler, InteractionHandlerTypes } from '@sapphire/framework';
-import { ButtonInteraction, CheckboxBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ButtonInteraction, CheckboxBuilder, LabelBuilder, MessageFlags, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { FORM_FIELD_IDS, INTERACTION_IDS, REGION_NAMES } from '../lib/constants.js';
 import { buildAlreadyLinkedMessage, buildVerificationInProgressMessage } from '../lib/embeds/verification.js';
-import { ephemeralNoticeMessage, ephemeralV2 } from '../lib/ui.js';
+import { applyAccountToGuild, hasRegionRole } from '../lib/player/guild-sync.js';
+import { ephemeralNoticeMessage, ephemeralV2, noticeMessage, v2 } from '../lib/ui.js';
 
 @ApplyOptions<InteractionHandler.Options>({
 	interactionHandlerType: InteractionHandlerTypes.Button
@@ -17,7 +18,21 @@ export class VerifyStartHandler extends InteractionHandler {
 		try {
 			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
 			if (account) {
-				return interaction.reply(ephemeralV2(buildAlreadyLinkedMessage(account.gameName, account.tagLine, account.region)));
+				const { guild } = interaction;
+				if (!guild) return interaction.reply(ephemeralV2(buildAlreadyLinkedMessage(account.gameName, account.tagLine, account.region)));
+
+				// La cuenta es global: si la verificó en otro servidor, acá solo hace falta darle sus roles.
+				await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+				let rolesApplied = false;
+				try {
+					const member = await guild.members.fetch(interaction.user.id);
+					if (!(await hasRegionRole(guild, member, account.region))) {
+						rolesApplied = (await applyAccountToGuild(guild, member, account)).regionRole;
+					}
+				} catch (error) {
+					this.container.logger.warn(`No pude darle sus roles a ${interaction.user.id} en ${guild.id}.`, error);
+				}
+				return interaction.editReply(v2(buildAlreadyLinkedMessage(account.gameName, account.tagLine, account.region, { rolesApplied })));
 			}
 
 			const inProgress = await this.container.prisma.verificationChallenge.findFirst({
@@ -78,6 +93,9 @@ export class VerifyStartHandler extends InteractionHandler {
 			this.container.logger.error(error);
 			if (!interaction.replied && !interaction.deferred) {
 				return interaction.reply(ephemeralNoticeMessage('error', 'No pude abrir la verificación. Probá de nuevo en unos segundos.'));
+			}
+			if (interaction.deferred && !interaction.replied) {
+				return interaction.editReply(noticeMessage('error', 'No pude abrir la verificación. Probá de nuevo en unos segundos.'));
 			}
 			return;
 		}

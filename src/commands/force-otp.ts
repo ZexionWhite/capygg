@@ -11,7 +11,8 @@ import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
 	description: 'Asigna manualmente el rol OTP a un miembro',
-	requiredUserPermissions: PermissionFlagsBits.Administrator
+	// Solo el dueño del bot (ver src/preconditions/OwnerOnly.ts): no corresponde que el admin de cualquier servidor lo use.
+	preconditions: ['OwnerOnly']
 })
 export class ForceOtpCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {

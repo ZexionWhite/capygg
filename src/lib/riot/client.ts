@@ -18,6 +18,15 @@ import { riotFetch } from './fetch.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const logger = createLogger('riot');
+/**
+ * Account-V1 solo existe en los clusters americas, asia y europe: las cuentas son globales, así que OCE (cuyo cluster de
+ * partidas es `sea`) consulta la cuenta por americas.
+ */
+function accountRoute(region: Region): string {
+	const route: string = REGIONS[region].regionalRoute;
+	return route === 'sea' ? 'americas' : route;
+}
+
 export class RiotApiError extends Error {
 	public constructor(
 		public readonly kind: RiotApiErrorKind,
@@ -38,7 +47,7 @@ export class RiotClient {
 		region: Region,
 		priority: RiotRequestPriority = 'normal'
 	): Promise<RiotAccountResponse> {
-		const route = REGIONS[region].regionalRoute;
+		const route = accountRoute(region);
 		const data = await this.request<unknown>(
 			`https://${route}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`,
 			priority
@@ -52,7 +61,7 @@ export class RiotClient {
 	}
 
 	public async getAccountByPuuid(puuid: string, region: Region, priority: RiotRequestPriority = 'normal'): Promise<RiotAccountResponse> {
-		const route = REGIONS[region].regionalRoute;
+		const route = accountRoute(region);
 		const data = await this.request<unknown>(
 			`https://${route}.api.riotgames.com/riot/account/v1/accounts/by-puuid/${encodeURIComponent(puuid)}`,
 			priority
@@ -334,7 +343,8 @@ export class RiotClient {
 			.replace(/\/by-riot-id\/[^/]+\/[^/]+/i, '/by-riot-id/:gameName/:tagLine')
 			.replace(/\/by-puuid\/[^/]+/i, '/by-puuid/:puuid')
 			.replace(/\/by-summoner\/[^/]+/i, '/by-summoner/:puuid')
-			.replace(/\/matches\/[^/]+/i, '/matches/:matchId');
+			// `by-puuid` (lista de partidas) no es un matchId: sin la exclusión quedaba como /matches/:matchId/:puuid/ids.
+			.replace(/\/matches\/(?!by-puuid\/)[^/]+/i, '/matches/:matchId');
 	}
 
 	private errorForStatus(status: number, body = ''): RiotApiError {

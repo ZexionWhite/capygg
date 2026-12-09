@@ -3,7 +3,6 @@ import { GatewayIntentBits } from 'discord.js';
 import { prisma } from './prisma.js';
 import { instrumentLogger, telemetry } from './telemetry.js';
 import { stopCronJobs } from './scheduler.js';
-import { logCommand } from './logging/index.js';
 
 container.prisma = prisma;
 
@@ -42,30 +41,9 @@ function createClient(silentLogs: boolean): SapphireClient {
 	instrumentLogger(instance.logger, silentLogs);
 	if (container.logger !== instance.logger) instrumentLogger(container.logger, silentLogs);
 	instrumentDiscordRest(instance);
+	// El log de cada comando (duración real y resultado) lo hace el listener chatInputCommandLog.
 	instance.on('interactionCreate', (interaction) => {
-		if (interaction.isChatInputCommand()) {
-			telemetry.recordCommand();
-			const commandName = interaction.commandName;
-			const subcommand = interaction.options.getSubcommand(false);
-			const guildId = interaction.guildId;
-			const userId = interaction.user.id;
-			const args: Record<string, unknown> = {};
-			for (const option of interaction.options.data) {
-				if (option.type === 1 || option.type === 2) continue; // subcommand/subcommandgroup
-				if (option.value !== undefined) args[option.name] = option.value;
-			}
-
-			logCommand({
-				userId,
-				guildId,
-				command: commandName,
-				subcommand: subcommand ?? undefined,
-				args,
-				durationMs: 0,
-				success: true,
-				error: undefined
-			});
-		}
+		if (interaction.isChatInputCommand()) telemetry.recordCommand();
 	});
 	return instance;
 }
