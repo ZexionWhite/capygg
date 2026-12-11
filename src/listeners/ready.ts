@@ -2,13 +2,16 @@ import { ApplyOptions } from '@sapphire/decorators';
 import { Listener } from '@sapphire/framework';
 import type { StoreRegistryValue } from '@sapphire/pieces';
 import { blue, gray, green, magenta, magentaBright, white, yellow } from 'colorette';
-import { startVerificationWorker } from '../lib/verification/worker';
-import { migrateLegacyRoleKeys } from '../lib/roles';
-import { createLogger } from '../lib/logger';
-import { startRiotDataWorkers } from '../lib/riot/data-sync-worker';
-import { startChampionCatalogWorker } from '../lib/riot/champion-catalog';
+import { startVerificationWorker } from '../lib/verification/worker.js';
+import { migrateLegacyRoleKeys } from '../lib/roles.js';
+import { createLogger } from '../lib/logger.js';
+import { startRiotDataWorkers } from '../lib/riot/data-sync-worker.js';
+import { startChampionCatalogWorker } from '../lib/riot/champion-catalog.js';
+import { refreshAllChallenges } from '../lib/challenges/service.js';
+import { expireLfgPosts } from '../lib/lfg/service.js';
+import { scheduleCronJob } from '../lib/scheduler.js';
 
-const logger = createLogger('roles');
+const logger = createLogger('ready');
 
 const dev = process.env.NODE_ENV !== 'production';
 
@@ -17,12 +20,16 @@ export class UserEvent extends Listener {
 	private readonly style = dev ? yellow : blue;
 
 	public override run() {
-		this.printBanner();
+		if (process.env.CAPYGG_TUI !== '1') this.printBanner();
 		this.printStoreDebugInformation();
 		void migrateLegacyRoleKeys().catch((error) => logger.error('Failed to migrate legacy role keys.', error));
 		startVerificationWorker();
 		startRiotDataWorkers();
 		startChampionCatalogWorker();
+		// Cierra las búsquedas de /lfg y /duo que vencieron.
+		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts);
+		// Actualiza los challenges y el ranking unos minutos después de cada sincronización de partidas.
+		scheduleCronJob('challenges-refresh', '0 3-59/10 * * * *', refreshAllChallenges);
 	}
 
 	private printBanner() {

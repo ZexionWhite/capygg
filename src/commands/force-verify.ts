@@ -1,20 +1,21 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { Command } from '@sapphire/framework';
-import { ApplicationCommandOptionType, MessageFlags, PermissionFlagsBits, type Guild, type GuildMember } from 'discord.js';
-import { QUEUES, REGIONS } from '../lib/constants';
-import { RiotApiError, riotClient } from '../lib/riot/client';
-import { riotErrorMessage } from '../lib/riot/messages';
-import { InvalidRiotIdError, parseRiotId } from '../lib/riot/riot-id';
-import { isRegion, normalizeEloTier } from '../lib/types';
-import type { Region } from '../lib/types';
-import { noticeMessage } from '../lib/ui';
-import { syncQueuePreferenceRoles } from '../lib/roles';
+import { ApplicationCommandOptionType, MessageFlags, PermissionFlagsBits, type GuildMember } from 'discord.js';
+import { REGIONS } from '../lib/constants.js';
+import { RiotApiError, riotClient } from '../lib/riot/client.js';
+import { riotErrorMessage } from '../lib/riot/messages.js';
+import { InvalidRiotIdError, parseRiotId } from '../lib/riot/riot-id.js';
+import { isRegion } from '../lib/types/index.js';
+import type { Region } from '../lib/types/index.js';
+import { noticeMessage } from '../lib/ui.js';
+import { applyAccountToGuild } from '../lib/player/guild-sync.js';
 
 const regionChoices = Object.keys(REGIONS).map((region) => ({ name: region, value: region }));
 
 @ApplyOptions<Command.Options>({
-	description: 'Force link a member League of Legends account',
-	requiredUserPermissions: PermissionFlagsBits.Administrator
+	description: 'Vincula la cuenta de LoL de un miembro sin verificación',
+	// Solo el dueño del bot (ver src/preconditions/OwnerOnly.ts): no corresponde que el admin de cualquier servidor lo use.
+	preconditions: ['OwnerOnly']
 })
 export class ForceVerifyCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {
@@ -50,21 +51,21 @@ export class ForceVerifyCommand extends Command {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		try {
-			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.'));
+			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 			const user = interaction.options.getUser('usuario', true);
 			let member: GuildMember;
 			try {
 				member = await interaction.guild.members.fetch(user.id);
 			} catch (error) {
 				this.container.logger.error(error);
-				return interaction.editReply(noticeMessage('error', 'No pude encontrar ese miembro dentro del servidor.'));
+				return interaction.editReply(noticeMessage('error', 'No encontré a ese miembro en el servidor.'));
 			}
-			if (!member) return interaction.editReply(noticeMessage('error', 'El usuario seleccionado no pertenece a este servidor.'));
+			if (!member) return interaction.editReply(noticeMessage('error', 'Esa persona no está en este servidor.'));
 
 			const { gameName, tagLine } = parseRiotId(interaction.options.getString('riot_id', true));
 			const regionValue = interaction.options.getString('region', true).toUpperCase();
 			if (!isRegion(regionValue))
-				return interaction.editReply(noticeMessage('error', `Región inválida. Usá una de estas: ${Object.keys(REGIONS).join(', ')}.`));
+				return interaction.editReply(noticeMessage('error', `Esa región no es válida. Elegí una de estas: ${Object.keys(REGIONS).join(', ')}.`));
 			const region: Region = regionValue;
 
 			const account = await riotClient.getAccountByRiotId(gameName, tagLine, region, 'critical');
@@ -72,11 +73,10 @@ export class ForceVerifyCommand extends Command {
 			const linkedAccount = await this.container.prisma.riotAccount.findUnique({ where: { puuid: account.puuid } });
 			if (linkedAccount && linkedAccount.discordId !== user.id) {
 				return interaction.editReply(
-					noticeMessage('error', 'Esa cuenta de Riot ya está vinculada a otro usuario. Usá `/force-unlink` primero si corresponde.')
+					noticeMessage('error', 'Esa cuenta de Riot ya está vinculada a otra persona. Si corresponde, desvinculala primero con `/force-unlink`.', 'Cuenta en uso')
 				);
 			}
 
-			const previousAccount = await this.container.prisma.riotAccount.findUnique({ where: { discordId: user.id } });
 			await this.container.prisma.$transaction(async (transaction) => {
 				await transaction.verificationChallenge.deleteMany({ where: { discordId: user.id } });
 				await transaction.riotAccount.deleteMany({ where: { discordId: user.id } });
@@ -93,80 +93,28 @@ export class ForceVerifyCommand extends Command {
 				});
 			});
 
-			if (previousAccount && previousAccount.region !== region) {
-				try {
-					await this.removeRegionRole(interaction.guild, member, previousAccount.region);
-				} catch (error) {
-					this.container.logger.error(error);
-				}
-			}
-			let roleAssigned = false;
+			// Región (y se saca la de la cuenta anterior), elo, posición, OTP y colas: todo en un solo paso.
+			const linked = await this.container.prisma.riotAccount.findUniqueOrThrow({ where: { puuid: account.puuid } });
+			let sync: Awaited<ReturnType<typeof applyAccountToGuild>> | null = null;
 			try {
-				roleAssigned = await this.assignRegionRole(interaction.guild, member, region);
+				sync = await applyAccountToGuild(interaction.guild, member, linked);
 			} catch (error) {
 				this.container.logger.error(error);
 			}
-			let eloRoleAssigned = false;
-			let soloRank;
-			try {
-				soloRank = (await riotClient.getLeagueEntriesByPuuid(account.puuid, region, 'critical')).find((entry) => entry.queueType === QUEUES.SOLO);
-			} catch (error) {
-				this.container.logger.error(error);
-			}
-			const soloTier = soloRank ? normalizeEloTier(soloRank.tier) : null;
-			if (soloTier) {
-				try {
-					eloRoleAssigned = await this.assignEloRole(interaction.guild, member, soloTier);
-				} catch (error) {
-					this.container.logger.error(error);
-				}
-			}
-			await syncQueuePreferenceRoles(interaction.guild, user.id);
-			const lines = [`Se vinculó **${account.gameName}#${account.tagLine}** a ${user}.`];
-			if (!roleAssigned) lines.push('**Rol de región:** no se pudo asignar. Ejecutá `/setup` y verificá los permisos del bot.');
-			if (soloRank && !eloRoleAssigned) lines.push('**Rol de elo:** no se pudo asignar. Ejecutá `/setup` y verificá los permisos del bot.');
-			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta vinculada forzosamente'));
+
+			const lines = [`Listo, vinculé **${account.gameName}#${account.tagLine}** a ${user}.`];
+			if (!sync?.regionRole) lines.push('-# No pude darle el rol de región. Corré `/setup` y revisá mis permisos.');
+			if (sync?.eloFailed) lines.push('-# No pude consultar su elo en Riot; el rol de elo se va a actualizar solo en unos minutos.');
+			return interaction.editReply(noticeMessage('success', lines.join('\n'), 'Cuenta vinculada'));
 		} catch (error) {
 			this.container.logger.error(error);
 			if (error instanceof InvalidRiotIdError) {
 				return interaction.editReply(
-					noticeMessage('error', 'El Riot ID debe tener el formato `Nombre#TAG` y respetar los límites de longitud.')
+					noticeMessage('error', 'El Riot ID tiene que verse así: `Nombre#TAG`. El nombre admite hasta 16 caracteres y el tag hasta 5.')
 				);
 			}
 			if (error instanceof RiotApiError) return interaction.editReply(noticeMessage('error', riotErrorMessage(error)));
-			return interaction.editReply(noticeMessage('error', 'No pude completar la vinculación forzada. Revisá los logs para más detalles.'));
+			return interaction.editReply(noticeMessage('error', 'No pude vincular la cuenta. Probá de nuevo; si sigue fallando, mirá los logs.'));
 		}
-	}
-
-	private async removeRegionRole(guild: Guild, member: GuildMember, value: string) {
-		if (!isRegion(value)) return;
-		const storedRole = await this.container.prisma.guildRole.findUnique({
-			where: { guildId_key: { guildId: guild.id, key: value } }
-		});
-		if (!storedRole) return;
-		const role = await guild.roles.fetch(storedRole.roleId);
-		if (role) await member.roles.remove(role);
-	}
-
-	private async assignRegionRole(guild: Guild, member: GuildMember, region: Region): Promise<boolean> {
-		const storedRole = await this.container.prisma.guildRole.findUnique({
-			where: { guildId_key: { guildId: guild.id, key: region } }
-		});
-		if (!storedRole) return false;
-		const role = await guild.roles.fetch(storedRole.roleId);
-		if (!role) return false;
-		await member.roles.add(role);
-		return true;
-	}
-
-	private async assignEloRole(guild: Guild, member: GuildMember, tier: string): Promise<boolean> {
-		const storedRole = await this.container.prisma.guildRole.findUnique({
-			where: { guildId_key: { guildId: guild.id, key: tier } }
-		});
-		if (!storedRole) return false;
-		const role = await guild.roles.fetch(storedRole.roleId);
-		if (!role) return false;
-		await member.roles.add(role);
-		return true;
 	}
 }

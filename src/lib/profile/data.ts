@@ -1,19 +1,20 @@
 import { container } from '@sapphire/framework';
-import type { RiotAccount } from '../../generated/prisma/client';
-import { QUEUES } from '../constants';
-import { createLogger } from '../logger';
-import { syncRiotId, getSummonerRefreshingPuuid } from '../riot/account-sync';
-import { riotClient } from '../riot/client';
-import { syncAccountMatches } from '../riot/data-sync';
-import type { Region } from '../types';
-import type { RiotLeagueEntry } from '../types/riot';
-import { MATCH_ROWS, type ProfileMatchRow, type ProfileRank, type ProfileRenderData } from './render';
+import type { RiotAccount } from '../../generated/prisma/client.js';
+import { QUEUES } from '../constants.js';
+import { createLogger } from '../logger.js';
+import { syncRiotId, getSummonerRefreshingPuuid } from '../riot/account-sync.js';
+import { riotClient } from '../riot/client.js';
+import { syncAccountMatches } from '../riot/data-sync.js';
+import type { Region } from '../types/index.js';
+import type { RiotLeagueEntry } from '../types/riot.js';
+import { MATCH_ROWS, type ProfileMatchRow, type ProfileRank, type ProfileRenderData } from './render.js';
 import {
 	aggregateChampions,
 	calculateStreak,
 	cleanDisplayName,
 	detectMain,
 	detectOtp,
+	isArenaMatch,
 	killParticipation,
 	performanceTag,
 	pickDistinctions,
@@ -23,7 +24,7 @@ import {
 	splitTeams,
 	SR_QUEUE_IDS,
 	type MatchPlayer
-} from './stats';
+} from './stats.js';
 
 const log = createLogger('profile');
 
@@ -87,13 +88,14 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 
 	const matches: ProfileMatchRow[] = shown.map((entry) => {
 		const everyone = participantsByMatch.get(entry.matchId) ?? [];
-		const teams = splitTeams(everyone, puuid);
+		const arena = isArenaMatch(entry.match.queueId, entry.match.gameMode);
+		const teams = arena ? null : splitTeams(everyone, puuid);
 		const items = [entry.item0, entry.item1, entry.item2, entry.item3, entry.item4, entry.item5].filter((item): item is number => typeof item === 'number' && item > 0);
 
 		return {
 			win: entry.win,
 			remake: entry.match.gameDuration < REMAKE_MAX_SECONDS,
-			queueLabel: entry.match.queueLabel,
+			queueLabel: arena ? 'Arena' : entry.match.queueLabel,
 			durationSeconds: entry.match.gameDuration,
 			startedAt: entry.match.gameStartTimestamp,
 			championName: entry.championName,
@@ -101,7 +103,8 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 			kills: entry.kills,
 			deaths: entry.deaths,
 			assists: entry.assists,
-			cs: entry.totalMinionsKilled === null && entry.neutralMinionsKilled === null ? null : (entry.totalMinionsKilled ?? 0) + (entry.neutralMinionsKilled ?? 0),
+			// Arena no tiene minions: se oculta en vez de mostrar "0 CS".
+			cs: arena || (entry.totalMinionsKilled === null && entry.neutralMinionsKilled === null) ? null : (entry.totalMinionsKilled ?? 0) + (entry.neutralMinionsKilled ?? 0),
 			items,
 			trinket: typeof entry.item6 === 'number' && entry.item6 > 0 ? entry.item6 : null,
 			spells: [entry.summoner1Id, entry.summoner2Id].filter((spell): spell is number => typeof spell === 'number' && spell > 0),
@@ -111,8 +114,10 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 						enemy: teams.enemy.map((player) => ({ championName: player.championName, isSelf: false }))
 					}
 				: null,
-			killParticipation: killParticipation(everyone, puuid),
-			tag: performanceTag(everyone, puuid)
+			// En Arena los equipos son duos y los 16 jugadores no se comparan: no hay KP ni MVP/ACE.
+			killParticipation: arena ? null : killParticipation(everyone, puuid),
+			tag: arena ? null : performanceTag(everyone, puuid),
+			...(arena ? { arena: { placement: entry.placement ?? null } } : {})
 		};
 	});
 
@@ -217,7 +222,7 @@ const SUMMONER_RETRY_MS = 60 * 1_000;
 const lastSummonerSync = new Map<string, number>();
 
 /** Trae el ícono y el nivel actuales de Riot (como máximo cada 10 min por cuenta) y los guarda. Nunca falla: ante un error devuelve la cuenta tal cual. */
-async function syncSummoner(account: RiotAccount, region: Region): Promise<RiotAccount> {
+export async function syncSummoner(account: RiotAccount, region: Region): Promise<RiotAccount> {
 	const last = lastSummonerSync.get(account.puuid) ?? 0;
 	if (Date.now() - last < SUMMONER_TTL_MS) return account;
 	lastSummonerSync.set(account.puuid, Date.now());

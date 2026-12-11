@@ -6,12 +6,13 @@ import {
 	MessageFlags,
 	PermissionFlagsBits
 } from 'discord.js';
-import { getChampionAutocompleteChoices, getChampionById } from '../lib/riot/champion-catalog';
-import { noticeMessage } from '../lib/ui';
+import { getChampionAutocompleteChoices, getChampionById } from '../lib/riot/champion-catalog.js';
+import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Force verify an existing OTP and assign the OTP role',
-	requiredUserPermissions: PermissionFlagsBits.Administrator
+	description: 'Asigna manualmente el rol OTP a un miembro',
+	// Solo el dueño del bot (ver src/preconditions/OwnerOnly.ts): no corresponde que el admin de cualquier servidor lo use.
+	preconditions: ['OwnerOnly']
 })
 export class ForceOtpCommand extends Command {
 	public override registerApplicationCommands(registry: Command.Registry) {
@@ -64,7 +65,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!interaction.guildId || !interaction.guild) {
 			return interaction.editReply(
-				noticeMessage('error', 'Este comando solo puede ejecutarse dentro de un servidor.')
+				noticeMessage('error', 'Este comando se usa dentro de un servidor.')
 			);
 		}
 
@@ -75,7 +76,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!Number.isSafeInteger(championId) || championId <= 0) {
 			return interaction.editReply(
-				noticeMessage('error', 'Seleccioná un campeón válido del autocompletado.')
+				noticeMessage('error', 'Elegí un campeón de la lista que aparece al escribir.')
 			);
 		}
 
@@ -87,13 +88,13 @@ export class ForceOtpCommand extends Command {
 			this.container.logger.error('Failed to validate OTP champion.', error);
 
 			return interaction.editReply(
-				noticeMessage('error', 'No pude consultar el catálogo de campeones de Riot. Intentá nuevamente.')
+				noticeMessage('error', 'No pude consultar la lista de campeones de Riot. Probá de nuevo en un rato.')
 			);
 		}
 
 		if (!champion) {
 			return interaction.editReply(
-				noticeMessage('error', 'Ese campeón no existe en el catálogo actual de Riot. Seleccioná uno del autocompletado.')
+				noticeMessage('error', 'No encontré ese campeón. Elegilo de la lista que aparece al escribir.')
 			);
 		}
 
@@ -103,7 +104,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!account) {
 			return interaction.editReply(
-				noticeMessage('error', 'Ese usuario no tiene una cuenta de Riot vinculada.')
+				noticeMessage('error', 'Ese miembro todavía no tiene una cuenta de Riot vinculada.')
 			);
 		}
 
@@ -118,7 +119,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!storedRole) {
 			return interaction.editReply(
-				noticeMessage('error', 'No existe el rol OTP. Ejecutá `/setup` primero.')
+				noticeMessage('error', 'Todavía no existe el rol OTP. Corré `/setup` primero.')
 			);
 		}
 
@@ -126,7 +127,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!role) {
 			return interaction.editReply(
-				noticeMessage('error', 'El rol OTP guardado ya no existe. Volvé a ejecutar `/setup`.')
+				noticeMessage('error', 'El rol OTP ya no existe en el servidor. Volvé a correr `/setup`.')
 			);
 		}
 
@@ -134,7 +135,7 @@ export class ForceOtpCommand extends Command {
 
 		if (!member) {
 			return interaction.editReply(
-				noticeMessage('error', 'No pude encontrar al miembro en el servidor.')
+				noticeMessage('error', 'No encontré a ese miembro en el servidor.')
 			);
 		}
 
@@ -177,8 +178,8 @@ export class ForceOtpCommand extends Command {
 		return interaction.editReply(
 			noticeMessage(
 				'success',
-				`Se verificó manualmente a ${user} como OTP. Campeón: **${champion.name}** (ID: ${championId}). Admin responsable: ${interaction.user}.`,
-				'OTP verificado'
+				`${user} ahora es **OTP de ${champion.name}**.\n-# Asignado manualmente por ${interaction.user} · ID de campeón ${championId}`,
+				'OTP asignado'
 			)
 		);
 	}

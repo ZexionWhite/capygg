@@ -1,16 +1,20 @@
 import { container } from '@sapphire/framework';
-import type { Guild } from 'discord.js';
-import type { VerificationChallenge } from '../../generated/prisma/client';
-import { QUEUES, VERIFICATION } from '../constants';
-import { buildVerificationFailedMessage, buildVerificationSuccessMessage } from '../embeds/verification';
-import { riotClient } from '../riot/client';
-import { riotErrorMessage } from '../riot/messages';
-import { isRegion, normalizeEloTier } from '../types';
-import type { Region } from '../types';
-import { noticeMessage, v2 } from '../ui';
-import { createLogger } from '../logger';
-import { scheduleCronJob } from '../scheduler';
-import { syncQueuePreferenceRoles } from '../roles';
+import { AttachmentBuilder, MessageFlags, type Guild, type User } from 'discord.js';
+import type { VerificationChallenge } from '../../generated/prisma/client.js';
+import { QUEUES, VERIFICATION } from '../constants.js';
+import { renderPlayerCard } from '../cards/player-card.js';
+import { buildVerificationFailedMessage, buildVerificationSuccessCardMessage, buildVerificationSuccessMessage } from '../embeds/verification.js';
+import { loadProfileData } from '../profile/data.js';
+import { cleanDisplayName } from '../profile/stats.js';
+import { riotClient } from '../riot/client.js';
+import { riotErrorMessage } from '../riot/messages.js';
+import { isRegion, normalizeEloTier } from '../types/index.js';
+import type { Region } from '../types/index.js';
+import { noticeMessage, v2 } from '../ui.js';
+import { createLogger } from '../logger.js';
+import { scheduleCronJob } from '../scheduler.js';
+import { syncQueuePreferenceRoles } from '../roles.js';
+import { logVerification } from '../logging/index.js';
 
 const logger = createLogger('verification');
 let workerStarted = false;
@@ -36,6 +40,17 @@ async function runVerificationCycle(): Promise<string> {
 			expiresAt: { lt: now }
 		}
 	});
+
+	if (expired.count > 0) {
+		for (let i = 0; i < expired.count; i++) {
+			logVerification({
+				userId: 'unknown',
+				guildId: 'unknown',
+				step: 'EXPIRED',
+				detail: 'Challenge expired before user started'
+			});
+		}
+	}
 
 	const due = await container.prisma.verificationChallenge.findMany({
 		where: {
@@ -64,11 +79,19 @@ async function runVerificationCycle(): Promise<string> {
 async function processChallenge(challenge: VerificationChallenge): Promise<void> {
 	if (!isRegion(challenge.region)) {
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
-		await notifyFailure(challenge, 'El desafío tenía una región inválida.');
+		await notifyFailure(challenge, 'Hubo un problema con la región de tu verificación. Empezá de nuevo desde el panel.');
 		return;
 	}
 
 	const region: Region = challenge.region;
+
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'ICON_CHECK',
+		detail: `Checking icon (attempt ${challenge.attempts + 1}/${VERIFICATION.maxAttempts})`,
+		puuid: challenge.puuid
+	});
 
 	let lastError: unknown = null;
 	let summoner: Awaited<ReturnType<typeof riotClient.getSummonerByPuuid>> | null = null;
@@ -99,7 +122,15 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 
 	const reason = lastError
 		? riotErrorMessage(lastError)
-		: `Después de ${(VERIFICATION.checkDelayMs * VERIFICATION.maxAttempts) / 60_000} minutos todavía veo otro icono en tu cuenta. Revisá que hayas puesto el icono pedido y volvé a intentarlo.`;
+		: `Pasaron ${(VERIFICATION.checkDelayMs * VERIFICATION.maxAttempts) / 60_000} minutos y tu cuenta todavía tiene otro ícono. Revisá que hayas elegido el de la imagen y que el cambio se haya guardado, y volvé a intentarlo desde el panel.`;
+
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'FAIL',
+		detail: reason,
+		puuid: challenge.puuid
+	});
 
 	await notifyFailure(challenge, reason);
 }
@@ -111,7 +142,7 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 
 	if (linkedAccount && linkedAccount.discordId !== challenge.discordId) {
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
-		await notifyFailure(challenge, 'Esta cuenta de Riot ya está vinculada a otro usuario de Discord.');
+		await notifyFailure(challenge, 'Esa cuenta de Riot ya está vinculada a otra persona de Discord. Si es tuya, pedile a un administrador que la desvincule.');
 		return;
 	}
 
@@ -123,7 +154,7 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
 		await notifyFailure(
 			challenge,
-			`Ya tenés vinculada la cuenta **${existingAccount.gameName}#${existingAccount.tagLine}**. Usá \`/unlink\` si querés cambiarla.`
+			`Ya tenés vinculada la cuenta **${existingAccount.gameName}#${existingAccount.tagLine}**. Si querés cambiarla, usá \`/unlink\` y volvé a verificar.`
 		);
 		return;
 	}
@@ -154,6 +185,14 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 		}
 	});
 
+	logVerification({
+		userId: challenge.discordId,
+		guildId: challenge.guildId,
+		step: 'SUCCESS',
+		detail: `Icon matched, roles assigned`,
+		puuid: challenge.puuid
+	});
+
 	await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
 
 	const guild = await fetchGuild(challenge.guildId);
@@ -168,6 +207,28 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 					assigned: guild ? await assignStoredRole(guild, challenge.discordId, soloTier) : false
 				}
 			: null;
+
+	// El DM de verificación lleva la tarjeta del jugador. Si no se puede dibujar, va el mensaje de texto de siempre.
+	const card = await renderVerificationCard(challenge, region, guild);
+	if (card) {
+		const attachmentName = `verificada-${challenge.discordId}.png`;
+		await sendToUser(challenge, {
+			components: [
+				buildVerificationSuccessCardMessage({
+					guildId: challenge.guildId,
+					guildName: guild?.name ?? 'el servidor',
+					gameName: challenge.gameName,
+					region,
+					roleAssigned,
+					eloRole,
+					attachmentName
+				})
+			],
+			files: [new AttachmentBuilder(card, { name: attachmentName, description: 'Tu tarjeta de jugador' })],
+			flags: MessageFlags.IsComponentsV2
+		});
+		return;
+	}
 
 	await sendToUser(
 		challenge,
@@ -187,6 +248,30 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 	);
 }
 
+const CARD_TIMEOUT_MS = 25_000;
+
+/** Dibuja la tarjeta de jugador para el DM de verificación. Devuelve `null` si tarda demasiado o falla. */
+async function renderVerificationCard(challenge: VerificationChallenge, region: Region, guild: Guild | null): Promise<Buffer | null> {
+	try {
+		const account = await container.prisma.riotAccount.findUnique({ where: { puuid: challenge.puuid } });
+		if (!account) return null;
+
+		const user = await container.client.users.fetch(challenge.discordId);
+		const member = guild ? await guild.members.fetch(challenge.discordId).catch(() => null) : null;
+		const displayName = cleanDisplayName(member?.displayName ?? user.globalName ?? user.username, account.gameName);
+
+		const profile = await Promise.race([
+			loadProfileData(account, { region, guildId: challenge.guildId, displayName }),
+			new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('La tarjeta tardó demasiado.')), CARD_TIMEOUT_MS))
+		]);
+
+		return await renderPlayerCard({ profile, discordUsername: user.username, queue: 'SOLO', ribbon: { chips: ['CUENTA VERIFICADA'], tone: 'success' } });
+	} catch (error) {
+		logger.warn(`No pude armar la tarjeta de verificación: ${String(error)}`);
+		return null;
+	}
+}
+
 async function notifyFailure(challenge: VerificationChallenge, reason: string): Promise<void> {
 	const guild = await fetchGuild(challenge.guildId);
 
@@ -194,7 +279,7 @@ async function notifyFailure(challenge: VerificationChallenge, reason: string): 
 }
 
 /** Envía el resultado por DM. Si el usuario tiene los DMs cerrados, deja un aviso corto en el canal de verificación. */
-async function sendToUser(challenge: VerificationChallenge, message: ReturnType<typeof v2>): Promise<void> {
+async function sendToUser(challenge: VerificationChallenge, message: Parameters<User['send']>[0]): Promise<void> {
 	try {
 		const user = await container.client.users.fetch(challenge.discordId);
 		await user.send(message);
@@ -218,7 +303,7 @@ async function sendToUser(challenge: VerificationChallenge, message: ReturnType<
 		const fallback = await channel.send({
 			...noticeMessage(
 				'warning',
-				`<@${challenge.discordId}> terminó tu verificación, pero no pude enviarte el resultado por mensaje directo. Revisá tus roles o usá \`/profile\`; si no quedó vinculada, repetí el proceso desde este panel.`
+				`<@${challenge.discordId}> terminé de revisar tu verificación, pero no pude escribirte por mensaje directo (parece que los tenés cerrados). Mirá si ya tenés tus roles o probá \`/profile\`; si no quedó vinculada, repetí el proceso desde este panel.`
 			),
 			allowedMentions: { users: [challenge.discordId] }
 		});

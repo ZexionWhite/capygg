@@ -1,8 +1,8 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { InteractionHandler, InteractionHandlerTypes } from '@sapphire/framework';
 import { ButtonInteraction } from 'discord.js';
-import { INTERACTION_IDS } from '../lib/constants';
-import { noticeMessage } from '../lib/ui';
+import { INTERACTION_IDS } from '../lib/constants.js';
+import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<InteractionHandler.Options>({
 	interactionHandlerType: InteractionHandlerTypes.Button
@@ -24,11 +24,11 @@ export class VerifyCancelHandler extends InteractionHandler {
 				await this.container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
 			}
 			return interaction.editReply(
-				noticeMessage('info', 'La verificación fue cancelada. Podés iniciarla de nuevo desde el panel.', 'Verificación cancelada')
+				noticeMessage('info', 'Listo, la cancelé. Cuando quieras volver a intentarlo, tocá **Verificar mi cuenta** en el panel.', 'Verificación cancelada')
 			);
 		} catch (error) {
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude cancelar la verificación. Intentá nuevamente.'));
+			return interaction.editReply(noticeMessage('error', 'No pude cancelar la verificación. Probá de nuevo.'));
 		}
 	}
 }

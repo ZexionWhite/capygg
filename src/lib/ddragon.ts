@@ -1,4 +1,5 @@
-import { DATA_DRAGON_VERSION } from './constants';
+import { DATA_DRAGON_VERSION } from './constants.js';
+import { instrumentedFetch } from './riot/fetch.js';
 
 const VERSIONS_URL = 'https://ddragon.leagueoflegends.com/api/versions.json';
 const REQUEST_TIMEOUT_MS = 4_000;
@@ -36,7 +37,7 @@ async function fetchLatestVersion(): Promise<string | null> {
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 	try {
-		const response = await fetch(VERSIONS_URL, { signal: controller.signal });
+		const response = await instrumentedFetch(VERSIONS_URL, { signal: controller.signal });
 		if (!response.ok) return null;
 
 		const list: unknown = await response.json();
@@ -61,7 +62,7 @@ async function fetchJson(url: string): Promise<unknown> {
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS * 2);
 
 	try {
-		const response = await fetch(url, { signal: controller.signal });
+		const response = await instrumentedFetch(url, { signal: controller.signal });
 		return response.ok ? await response.json() : null;
 	} catch {
 		return null;
@@ -111,5 +112,37 @@ export function championDisplayNames(version: string): Promise<Map<string, strin
 			if (champion.id && champion.name) names.set(champion.id, champion.name);
 		}
 		return names;
+	});
+}
+
+/** ID numérico del campeón -> id de Data Dragon (ej. `62` -> `MonkeyKing`), que es el nombre del archivo de su ícono. */
+export function championKeysById(version: string): Promise<Map<number, string>> {
+	return cachedStatic(`champion-keys:${version}`, async () => {
+		const keys = new Map<number, string>();
+		const json = (await fetchJson(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`)) as {
+			data?: Record<string, { id?: string; key?: string }>;
+		} | null;
+
+		for (const champion of Object.values(json?.data ?? {})) {
+			const numeric = Number(champion.key);
+			if (Number.isInteger(numeric) && champion.id) keys.set(numeric, champion.id);
+		}
+		return keys;
+	});
+}
+
+/** ID numérico del campeón -> clases de Data Dragon (ej. `64` -> `["Assassin", "Fighter"]`). La primera es la principal. */
+export function championTagsById(version: string): Promise<Map<number, string[]>> {
+	return cachedStatic(`champion-tags:${version}`, async () => {
+		const tags = new Map<number, string[]>();
+		const json = (await fetchJson(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`)) as {
+			data?: Record<string, { key?: string; tags?: unknown }>;
+		} | null;
+
+		for (const champion of Object.values(json?.data ?? {})) {
+			const numeric = Number(champion.key);
+			if (Number.isInteger(numeric) && Array.isArray(champion.tags)) tags.set(numeric, champion.tags.filter((tag): tag is string => typeof tag === 'string'));
+		}
+		return tags;
 	});
 }

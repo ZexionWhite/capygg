@@ -1,17 +1,23 @@
 
 import { container } from '@sapphire/framework';
-import { createLogger } from '../logger';
-import type { RiotAccount } from '../../generated/prisma/client';
-import { isRegion } from '../types';
-import type { Region } from '../types';
-import type { RiotChampionMastery, RiotMatchParticipant } from '../types/riot';
-import { RiotApiError, riotClient } from './client';
-import { getQueueLabel } from './queue-labels';
-import type { RiotRequestPriority } from './request-queue';
+import { createLogger } from '../logger.js';
+import type { RiotAccount } from '../../generated/prisma/client.js';
+import { isRegion } from '../types/index.js';
+import type { Region } from '../types/index.js';
+import type { RiotChampionMastery, RiotMatchParticipant } from '../types/riot.js';
+import { refreshStoredPuuid } from './account-sync.js';
+import { RiotApiError, riotClient } from './client.js';
+import { getQueueLabel } from './queue-labels.js';
+import type { RiotRequestPriority } from './request-queue.js';
 
 const logger = createLogger('riot.data-sync');
-const MASTERY_TTL_MS = 6 * 60 * 60 * 1_000;
-const MATCH_TTL_MS = 10 * 60 * 1_000;
+/**
+ * Un poco menos que el intervalo de cada cron (6 h y 10 min). `masterySyncedAt` / `matchesSyncedAt` se guardan al terminar
+ * cada cuenta, unos segundos después del tick: con un TTL igual al intervalo el tick siguiente siempre la veía "fresca" y
+ * la salteaba, y en la práctica se sincronizaba la mitad de seguido.
+ */
+const MASTERY_TTL_MS = 5 * 60 * 60 * 1_000;
+const MATCH_TTL_MS = 5 * 60 * 1_000;
 const INITIAL_MATCH_BACKFILL_COUNT = 20;
 const REGULAR_MATCH_SYNC_COUNT = 10;
 
@@ -22,6 +28,10 @@ const BACKFILL_PAGE_SIZE = 25;
 const BACKFILL_RUN_BUDGET_MS = 4 * 60 * 1_000;
 /** Pacing: 2 s per Riot request (~30/min) so the backfill never uses the whole key and commands stay responsive. */
 const BACKFILL_MS_PER_REQUEST = 2_000;
+/** Cuántas veces se intenta una página del backfill cuando fallan solo algunas partidas, antes de seguir sin ellas. */
+const BACKFILL_MAX_PAGE_ATTEMPTS = 3;
+/** Intentos por página (`puuid:offset`). Vive en memoria: si el bot se reinicia, se empieza de cero. */
+const backfillPageAttempts = new Map<string, number>();
 
 export interface SyncSummary {
 	accounts: number;
@@ -52,18 +62,7 @@ export async function syncChampionMasteries(): Promise<string> {
 		}
 
 		try {
-			const masteries = await riotClient.getChampionMasteriesByPuuid(
-				account.puuid,
-				account.region,
-				'background'
-			);
-
-			await persistMasteries(account.puuid, masteries);
-
-			await container.prisma.riotAccount.update({
-				where: { puuid: account.puuid },
-				data: { masterySyncedAt: new Date() }
-			});
+			await syncAccountMastery(account, 'background');
 
 			summary.updated++;
 		} catch (error) {
@@ -76,6 +75,46 @@ export async function syncChampionMasteries(): Promise<string> {
 	}
 
 	return `${summary.updated}/${summary.accounts} accounts updated · ${summary.errors} errors`;
+}
+
+/**
+ * Los PUUID de Riot se cifran por API key: si la key cambió, los guardados dan HTTP 400 y los syncs en segundo plano
+ * fallarían para siempre (solo /profile y /leaderboard los reparaban). Ante ese error se resuelve el PUUID desde el
+ * Riot ID guardado, se actualiza la base y se reintenta una vez con la cuenta ya corregida.
+ */
+async function withFreshPuuid<T>(
+	account: RiotAccount,
+	region: Region,
+	request: (account: RiotAccount) => Promise<T>
+): Promise<{ account: RiotAccount; value: T }> {
+	try {
+		return { account, value: await request(account) };
+	} catch (error) {
+		if (!(error instanceof RiotApiError) || error.kind !== 'INVALID_PUUID') throw error;
+
+		const refreshed = await refreshStoredPuuid(account, region);
+		if (refreshed.puuid === account.puuid) throw error;
+
+		logger.info(`PUUID actualizado para ${refreshed.gameName}#${refreshed.tagLine}.`);
+		return { account: refreshed, value: await request(refreshed) };
+	}
+}
+
+/** Trae y guarda la maestría de campeones de UNA cuenta, sin mirar el TTL. Tira el error de Riot si falla. */
+export async function syncAccountMastery(account: RiotAccount, priority: RiotRequestPriority = 'background'): Promise<void> {
+	if (!isRegion(account.region)) throw new Error(`Región inválida "${account.region}" en ${account.gameName}#${account.tagLine}.`);
+
+	const region = account.region;
+	const { account: current, value: masteries } = await withFreshPuuid(account, region, (candidate) =>
+		riotClient.getChampionMasteriesByPuuid(candidate.puuid, region, priority)
+	);
+
+	await persistMasteries(current.puuid, masteries);
+
+	await container.prisma.riotAccount.update({
+		where: { puuid: current.puuid },
+		data: { masterySyncedAt: new Date() }
+	});
 }
 
 export interface MatchSyncResult {
@@ -196,23 +235,28 @@ async function ingestMatch(
 }
 
 async function runAccountMatchSync(
-	account: RiotAccount,
+	original: RiotAccount,
 	region: Region,
 	priority: RiotRequestPriority,
 	count: number | undefined
 ): Promise<MatchSyncResult> {
+	let account = original;
 	let stored = 0;
 	let matchErrors = 0;
 
 	try {
 		const isInitialBackfill = account.matchHistoryBackfilledAt === null;
 
-		const matchIds = await riotClient.getMatchIdsByPuuid(
-			account.puuid,
-			region,
-			count ?? (isInitialBackfill ? INITIAL_MATCH_BACKFILL_COUNT : REGULAR_MATCH_SYNC_COUNT),
-			priority
+		const listing = await withFreshPuuid(account, region, (candidate) =>
+			riotClient.getMatchIdsByPuuid(
+				candidate.puuid,
+				region,
+				count ?? (isInitialBackfill ? INITIAL_MATCH_BACKFILL_COUNT : REGULAR_MATCH_SYNC_COUNT),
+				priority
+			)
 		);
+		account = listing.account;
+		const matchIds = listing.value;
 
 		for (const matchId of matchIds) {
 			try {
@@ -276,10 +320,11 @@ export interface BackfillPageResult {
  * New games shift the history, so pages may overlap; already stored matches are skipped without a Riot request.
  */
 export async function backfillAccountMatches(
-	account: RiotAccount,
+	original: RiotAccount,
 	region: Region,
 	priority: RiotRequestPriority = 'background'
 ): Promise<BackfillPageResult> {
+	let account = original;
 	const idle = (overrides: Partial<BackfillPageResult> = {}): BackfillPageResult => ({
 		account,
 		stored: 0,
@@ -303,7 +348,9 @@ export async function backfillAccountMatches(
 
 	let ids: string[];
 	try {
-		ids = await riotClient.getMatchIdsByPuuid(account.puuid, region, pageSize, priority, offset);
+		const listing = await withFreshPuuid(account, region, (candidate) => riotClient.getMatchIdsByPuuid(candidate.puuid, region, pageSize, priority, offset));
+		account = listing.account;
+		ids = listing.value;
 	} catch (error) {
 		logger.warn(`Backfill: could not list matches for ${account.gameName}#${account.tagLine} (offset ${offset}).`, error);
 		return idle({ errors: 1, requests: 1 });
@@ -329,6 +376,19 @@ export async function backfillAccountMatches(
 	if (ids.length > 0 && errors === ids.length) {
 		return idle({ errors, requests });
 	}
+
+	// Si fallaron solo algunas partidas, la página se reintenta unas veces (las que ya se guardaron no cuestan requests)
+	// para no dejar huecos en el historial; si una sigue fallando, se sigue sin ella para no trabar el backfill.
+	const retryKey = `${account.puuid}:${offset}`;
+	if (errors > 0) {
+		const attempts = (backfillPageAttempts.get(retryKey) ?? 0) + 1;
+		if (attempts < BACKFILL_MAX_PAGE_ATTEMPTS) {
+			backfillPageAttempts.set(retryKey, attempts);
+			return idle({ stored, errors, requests });
+		}
+		logger.warn(`Backfill: ${errors} partidas de ${account.gameName}#${account.tagLine} (offset ${offset}) siguen fallando tras ${attempts} intentos; se sigue sin ellas.`);
+	}
+	backfillPageAttempts.delete(retryKey);
 
 	const nextOffset = offset + ids.length;
 	const done = ids.length < pageSize || nextOffset >= MATCH_BACKFILL_TARGET;

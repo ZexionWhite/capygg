@@ -1,0 +1,356 @@
+import { ApplyOptions } from '@sapphire/decorators';
+import { Events, Listener } from '@sapphire/framework';
+import {
+	AttachmentBuilder,
+	MediaGalleryBuilder,
+	MediaGalleryItemBuilder,
+	MessageFlags,
+	PermissionFlagsBits,
+	TextDisplayBuilder,
+	type Message
+} from 'discord.js';
+import { AUTOREPLY } from '../lib/autoreply/config.js';
+import { CooldownMap, HourlyCounter } from '../lib/autoreply/cooldowns.js';
+import { armBait, cancelBait, consumeBaitReply, createBaitSequence, hasPendingBait } from '../lib/autoreply/conversations.js';
+import { decide, type Addressing } from '../lib/autoreply/engine.js';
+import { pickMedia, type MediaPick } from '../lib/autoreply/media.js';
+import { BOT_NAME } from '../lib/autoreply/rules.js';
+import { normalize } from '../lib/autoreply/normalize.js';
+import { ensureAutoReplyLoaded, isAutoReplyEnabled } from '../lib/autoreply/state.js';
+import { createLogger } from '../lib/logger.js';
+import { cleanDisplayName } from '../lib/profile/stats.js';
+
+const log = createLogger('autoreply');
+
+const channelCooldown = new CooldownMap();
+const addressedCooldown = new CooldownMap();
+const ambientCooldown = new CooldownMap();
+const userCooldown = new CooldownMap();
+const guildHourly = new HourlyCounter(AUTOREPLY.guildHourlyCap);
+
+/** Contador por canal: permite respuestas encadenadas sin liberar el canal antes de tiempo. */
+const typing = new Map<string, number>();
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function beginTyping(channelId: string): void {
+	typing.set(channelId, (typing.get(channelId) ?? 0) + 1);
+}
+
+function endTyping(channelId: string): void {
+	const count = (typing.get(channelId) ?? 1) - 1;
+	if (count <= 0) typing.delete(channelId);
+	else typing.set(channelId, count);
+}
+
+function isTyping(channelId: string): boolean {
+	return (typing.get(channelId) ?? 0) > 0;
+}
+
+/** Comprueba que el bot pueda enviar mensajes en el canal de servidor. */
+function getSendableChannel(message: Message) {
+	const channel = message.channel;
+
+	if (
+		!('permissionsFor' in channel) ||
+		!('sendTyping' in channel) ||
+		!channel.isSendable()
+	) {
+		return null;
+	}
+
+	return channel;
+}
+
+/** Nombre apto para meter en una frase: sin emojis ni formato de Discord que rompa el mensaje. */
+function speakableName(message: Message): string {
+	const raw = message.member?.displayName ?? message.author.globalName ?? message.author.username;
+
+	return (
+		cleanDisplayName(raw, message.author.username)
+			.replace(/[@*_~`|>\\]/g, '')
+			.trim() || message.author.username
+	);
+}
+
+@ApplyOptions<Listener.Options>({ event: Events.MessageCreate })
+export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
+	public override async run(message: Message) {
+		try {
+			await this.handle(message);
+		} catch (error) {
+			log.warn('Falló una respuesta automática.', error);
+		}
+	}
+
+	private async handle(message: Message) {
+		if (!message.inGuild() || message.author.bot || message.system || message.webhookId) return;
+		if (message.content.trim().length < 2) return;
+
+		const guild = message.guild;
+		const guildId = message.guildId;
+
+		if (!guild || !guildId) return;
+
+		await ensureAutoReplyLoaded();
+		if (!isAutoReplyEnabled(guildId)) return;
+
+		const client = this.container.client;
+		const botId = client.user?.id;
+		if (!botId) return;
+
+		// Los comandos con prefijo no se tocan ni interrumpen una secuencia pendiente.
+		const prefix = client.options.defaultPrefix;
+		const prefixes = Array.isArray(prefix) ? prefix : prefix ? [prefix] : [];
+		const content = message.content.trim();
+
+		if (prefixes.some((value) => content.startsWith(value))) return;
+
+		const now = Date.now();
+		const channelId = message.channelId;
+
+		// Una secuencia pendiente tiene prioridad sobre los cooldowns normales.
+		// Solo el primer mensaje humano posterior al remate la consume.
+		const baitReply = consumeBaitReply(channelId, content, now);
+
+		if (baitReply) {
+			await this.sendTextReply(message, baitReply);
+			log.debug(`Respondí (bait-reply) en #${channelId}.`);
+			return;
+		}
+
+		if (isTyping(channelId)) return;
+
+		// Detecta menciones, respuestas a mensajes del bot y menciones por nombre.
+		const mentioned = message.mentions.has(botId, {
+			ignoreEveryone: true,
+			ignoreRoles: true
+		});
+
+		let repliedToBot = false;
+
+		if (!mentioned && message.reference?.messageId) {
+			repliedToBot = await message.fetchReference()
+				.then((reference) => reference.author.id === botId)
+				.catch(() => false);
+		}
+
+		const named = !mentioned &&
+			!repliedToBot &&
+			BOT_NAME.test(normalize(content.slice(0, AUTOREPLY.maxContentLength)));
+
+		const addressing: Addressing =
+			mentioned || repliedToBot ? 'mention' : named ? 'named' : null;
+
+		if (addressing) {
+			if (addressedCooldown.isActive(channelId, now)) return;
+		} else {
+			if (
+				channelCooldown.isActive(channelId, now) ||
+				userCooldown.isActive(message.author.id, now)
+			) return;
+
+			if (guildHourly.isFull(guildId, now)) return;
+		}
+
+		const decision = decide({
+			content,
+			addressing,
+			allowAmbient: !ambientCooldown.isActive(channelId, now),
+			userName: speakableName(message)
+		});
+
+		if (!decision) return;
+
+		const me = guild.members.me;
+		const channel = getSendableChannel(message);
+
+		if (!me || !channel) return;
+
+		const permissions = channel.permissionsFor(me);
+
+		if (!permissions.has([
+			PermissionFlagsBits.ViewChannel,
+			PermissionFlagsBits.SendMessages
+		])) return;
+
+		// Los cooldowns se anotan al decidir (antes de esperar),
+		// así dos mensajes seguidos no disparan dos respuestas.
+		if (addressing) {
+			addressedCooldown.start(channelId, AUTOREPLY.addressedChannelCooldownMs, now);
+		} else {
+			channelCooldown.start(channelId, AUTOREPLY.channelCooldownMs, now);
+			userCooldown.start(message.author.id, AUTOREPLY.userCooldownMs, now);
+			guildHourly.add(guildId, now);
+		}
+
+		if (decision.kind === 'ambient') {
+			ambientCooldown.start(channelId, AUTOREPLY.ambientChannelCooldownMs, now);
+		}
+
+		// De vez en cuando, en lugar de un comentario suelto, CapyGG arma una mini-secuencia de bait.
+		if (
+			decision.kind === 'ambient' &&
+			Math.random() < AUTOREPLY.baitChance &&
+			!hasPendingBait(channelId, now)
+		) {
+			await this.sendBaitSequence(message);
+			return;
+		}
+
+		// Imagen: solo si hay permisos para adjuntarla (o para mostrar el embed del respaldo).
+		let media: MediaPick | null = null;
+
+		if (decision.media) {
+			media = await pickMedia(decision.media);
+
+			if (media?.type === 'file' && !me.permissionsIn(message.channel).has(PermissionFlagsBits.AttachFiles)) {
+				media = null;
+			}
+
+			if (media?.type === 'url' && !me.permissionsIn(message.channel).has(PermissionFlagsBits.EmbedLinks)) {
+				media = null;
+			}
+		}
+
+		// Si tocaba mandar solo una imagen y no hay ninguna disponible,
+		// contesta con una frase en lugar de quedarse callado.
+		const text = decision.text ?? (media ? null : (decision.fallbackText?.() ?? null));
+
+		if (!text && !media) return;
+
+		beginTyping(channelId);
+
+		try {
+			await channel.sendTyping().catch(() => null);
+
+			const wait = text
+				? AUTOREPLY.typingMinMs + text.length * AUTOREPLY.typingPerCharMs
+				: AUTOREPLY.typingMinMs + 400;
+
+			await sleep(Math.min(
+				AUTOREPLY.typingMaxMs,
+				wait + Math.random() * 500
+			));
+
+			// Las imágenes por URL van en un mensaje Components V2 (sin la barra de color de los embeds).
+			const body = media?.type === 'url'
+				? {
+					components: [
+						...(text ? [new TextDisplayBuilder().setContent(text)] : []),
+						new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(media.url))
+					],
+					flags: MessageFlags.IsComponentsV2 as const
+				}
+				: {
+					content: text ?? undefined,
+					files: media?.type === 'file'
+						? [new AttachmentBuilder(media.path, { name: media.name })]
+						: undefined
+				};
+
+			await message.reply({
+				...body,
+				allowedMentions: { parse: [], repliedUser: false },
+				failIfNotExists: false
+			});
+
+			log.debug(
+				`Respondí (${decision.ruleId}) en #${channelId}` +
+				`${media ? ` con ${media.type === 'file' ? media.name : 'emote'}` : ''}.`
+			);
+		} finally {
+			endTyping(channelId);
+		}
+	}
+
+	private async sendTextReply(message: Message, text: string): Promise<void> {
+		const guild = message.guild;
+		if (!guild) return;
+
+		const me = guild.members.me;
+		const channel = getSendableChannel(message);
+
+		if (!me || !channel) return;
+
+		const permissions = channel.permissionsFor(me);
+
+		if (!permissions.has([
+			PermissionFlagsBits.ViewChannel,
+			PermissionFlagsBits.SendMessages
+		])) return;
+
+		beginTyping(message.channelId);
+
+		try {
+			await channel.sendTyping().catch(() => null);
+
+			const wait = AUTOREPLY.typingMinMs + text.length * AUTOREPLY.typingPerCharMs;
+
+			await sleep(Math.min(
+				AUTOREPLY.typingMaxMs,
+				wait + Math.random() * 350
+			));
+
+			await message.reply({
+				content: text,
+				allowedMentions: { parse: [], repliedUser: false },
+				failIfNotExists: false
+			});
+		} finally {
+			endTyping(message.channelId);
+		}
+	}
+
+	private async sendBaitSequence(message: Message): Promise<void> {
+		const guild = message.guild;
+		const guildId = message.guildId;
+
+		if (!guild || !guildId) return;
+
+		const channelId = message.channelId;
+		const sequence = createBaitSequence();
+		const me = guild.members.me;
+		const channel = getSendableChannel(message);
+
+		if (!me || !channel) return;
+
+		const permissions = channel.permissionsFor(me);
+
+		if (!permissions.has([
+			PermissionFlagsBits.ViewChannel,
+			PermissionFlagsBits.SendMessages
+		])) return;
+
+		beginTyping(channelId);
+
+		try {
+			await channel.sendTyping().catch(() => null);
+			await sleep(AUTOREPLY.typingMinMs + Math.random() * 300);
+
+			await channel.send({
+				content: sequence.setup,
+				allowedMentions: { parse: [] }
+			});
+
+			await sleep(AUTOREPLY.baitSequenceDelayMs);
+
+			// Se arma antes de enviar el remate para no perder una respuesta que llegue enseguida.
+			armBait(channelId, guildId);
+
+			try {
+				await channel.send({
+					content: sequence.followup,
+					allowedMentions: { parse: [] }
+				});
+			} catch (error) {
+				cancelBait(channelId);
+				throw error;
+			}
+
+			log.debug(`Inicié una secuencia conversacional en #${channelId}.`);
+		} finally {
+			endTyping(channelId);
+		}
+	}
+}

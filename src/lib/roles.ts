@@ -1,8 +1,8 @@
 import { container } from '@sapphire/framework';
-import { DiscordAPIError, resolveColor, type Guild, type Role } from 'discord.js';
-import { ELO_TIERS, LEGACY_ROLE_KEYS, REGIONS } from './constants';
-import type { EloTier, Region } from './types';
-import { createLogger } from './logger';
+import { DiscordAPIError, resolveColor, type Guild, type GuildMember, type Role } from 'discord.js';
+import { ELO_TIERS, LEGACY_ROLE_KEYS, REGIONS } from './constants.js';
+import type { EloTier, Region } from './types/index.js';
+import { createLogger } from './logger.js';
 
 const logger = createLogger('roles');
 
@@ -102,6 +102,8 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 	const role = await guild.roles.create({
 		name: definition.name,
 		...(definition.color === null ? {} : { color: definition.color }),
+		// Los roles de cola reciben el ping de /lfg, así que tienen que poder mencionarse.
+		...(definition.kind === 'QUEUE' ? { mentionable: true } : {}),
 		reason: `Initial ${definition.kind.toLowerCase()} role setup`
 	});
 
@@ -116,8 +118,9 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 
 /** Corrige nombre y color si difieren. Devuelve `true` si tuvo que editar el rol. */
 async function alignRole(role: Role, definition: RoleDefinition): Promise<boolean> {
-	const changes: { name?: string; color?: number } = {};
+	const changes: { name?: string; color?: number; mentionable?: boolean } = {};
 	if (role.name !== definition.name) changes.name = definition.name;
+	if (definition.kind === 'QUEUE' && !role.mentionable) changes.mentionable = true;
 	if (definition.color !== null && role.color !== definition.color) changes.color = definition.color;
 	if (Object.keys(changes).length === 0) return false;
 
@@ -135,34 +138,54 @@ async function fetchRole(guild: Guild, roleId: string): Promise<Role | null> {
 	}
 }
 
-/** Removes every role managed by CapyGG from a member when their Riot account is unlinked. */
-export async function removeManagedPlayerRoles(guild: Guild, member: import('discord.js').GuildMember): Promise<number> {
+export interface ManagedRoleRemoval {
+	/** Roles que se le sacaron a la persona. */
+	removed: number;
+	/** Keys de los roles que no se pudieron sacar (jerarquía, permisos, Discord caído...). */
+	failed: string[];
+}
+
+/**
+ * Saca todos los roles que gestiona CapyGG de un miembro cuando se desvincula su cuenta de Riot.
+ * Un rol que falla no corta el resto: se intenta con todos y los que no salieron quedan en `failed`.
+ */
+export async function removeManagedPlayerRoles(guild: Guild, member: GuildMember): Promise<ManagedRoleRemoval> {
 	const storedRoles = await container.prisma.guildRole.findMany({
 		where: { guildId: guild.id, kind: { in: ['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION'] } }
 	});
-	let removed = 0;
+	const result: ManagedRoleRemoval = { removed: 0, failed: [] };
+
 	for (const stored of storedRoles) {
-		const role = await fetchRole(guild, stored.roleId);
-		if (!role || !member.roles.cache.has(role.id)) continue;
-		await member.roles.remove(role);
-		removed++;
+		try {
+			const role = await fetchRole(guild, stored.roleId);
+			if (!role || !member.roles.cache.has(role.id)) continue;
+			await member.roles.remove(role, 'CapyGG: cuenta de Riot desvinculada');
+			result.removed++;
+		} catch (error) {
+			result.failed.push(stored.key);
+			logger.warn(`${guild.id}: no pude sacar el rol ${stored.key} (${stored.roleId}) a ${member.id}.`, error);
+		}
 	}
-	return removed;
+
+	return result;
 }
 
-
-/** Applies the player's saved queue preferences after their Riot account has been verified. */
+/** Aplica las colas elegidas por la persona (y su preferencia de pings de LFG) como roles. */
 export async function syncQueuePreferenceRoles(guild: Guild, discordId: string): Promise<void> {
 	const preference = await container.prisma.playerGuildPreference.findUnique({
 		where: { guildId_discordId: { guildId: guild.id, discordId } }
 	});
 	if (!preference) return;
 
+	// Los roles de cola reciben el ping de /lfg: quien desactivó esos pings no los tiene.
+	const notifications = await container.prisma.userNotificationPreference.findUnique({ where: { discordId } });
+	const pings = notifications?.lfgPings ?? true;
+
 	const desired: Record<string, boolean> = {
-		QUEUE_SOLO: preference.playsSolo,
-		QUEUE_FLEX: preference.playsFlex,
-		QUEUE_NORMALS: preference.playsNormals,
-		QUEUE_ARAM: preference.playsAram
+		QUEUE_SOLO: pings && preference.playsSolo,
+		QUEUE_FLEX: pings && preference.playsFlex,
+		QUEUE_NORMALS: pings && preference.playsNormals,
+		QUEUE_ARAM: pings && preference.playsAram
 	};
 	const member = await guild.members.fetch(discordId).catch(() => null);
 	if (!member) return;

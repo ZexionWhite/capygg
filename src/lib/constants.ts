@@ -1,6 +1,8 @@
-import { join } from 'path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const rootDir = join(__dirname, '..', '..');
+const currentDirectory = dirname(fileURLToPath(import.meta.url));
+export const rootDir = join(currentDirectory, '..', '..');
 export const srcDir = join(rootDir, 'src');
 
 export const ELO_TIERS = {
@@ -39,6 +41,20 @@ export const REGIONS = {
 	TR: { platform: 'tr1', regionalRoute: 'europe' }
 } as const;
 
+/** Nombre completo de cada región, para mostrar en listas y formularios. */
+export const REGION_NAMES: Record<keyof typeof REGIONS, string> = {
+	LAS: 'Latinoamérica Sur',
+	LAN: 'Latinoamérica Norte',
+	BR: 'Brasil',
+	NA: 'Norteamérica',
+	EUW: 'Europa Oeste',
+	EUNE: 'Europa Nórdica y Este',
+	KR: 'Corea',
+	JP: 'Japón',
+	OCE: 'Oceanía',
+	TR: 'Turquía'
+};
+
 export const QUEUES = {
 	SOLO: 'RANKED_SOLO_5x5',
 	FLEX: 'RANKED_FLEX_SR'
@@ -46,6 +62,8 @@ export const QUEUES = {
 
 export const INTERACTION_IDS = {
 	verifyStart: 'verify:start',
+	verifyHelp: 'verify:help',
+	helpPage: 'help:page',
 	verifyReport: 'verify:report',
 	verifyReportDmPrefix: 'verify:report-dm:',
 	verifyAccountModal: 'verify:account',
@@ -58,6 +76,8 @@ export const INTERACTION_IDS = {
 export const FORM_FIELD_IDS = {
 	riotId: 'riot_id',
 	region: 'region',
+	queues: 'queues',
+	notifications: 'notifications',
 	category: 'category',
 	description: 'description',
 	reference: 'reference'

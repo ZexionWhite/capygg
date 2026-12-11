@@ -1,9 +1,9 @@
 import { Resvg } from '@resvg/resvg-js';
-import { ELO_TIERS } from '../constants';
-import { championDisplayNames, summonerSpellFiles } from '../ddragon';
-import { bundledFontFiles, dataDragonVersion, ddragonUrls, localImage, positionIconPath, rankEmblemPath, remoteImage, remoteImageAny } from './assets';
-import { nextId, vectorIcon, type IconName } from './icons';
-import { formatClock, formatRelativeTime, type ProfileDistinction, type ProfilePosition, type StreakType } from './stats';
+import { ELO_TIERS } from '../constants.js';
+import { championDisplayNames, summonerSpellFiles } from '../ddragon.js';
+import { bundledFontFiles, dataDragonVersion, ddragonUrls, localImage, positionIconPath, rankEmblemPath, remoteImage, remoteImageAny } from './assets.js';
+import { nextId, vectorIcon, type IconName } from './icons.js';
+import { ARENA_TEAMS, formatClock, formatRelativeTime, type ProfileDistinction, type ProfilePosition, type StreakType } from './stats.js';
 
 /* -------------------------------------------------------------------------- */
 /*  Datos que recibe el render                                                 */
@@ -44,6 +44,8 @@ export interface ProfileMatchRow {
 	/** 0..1 */
 	killParticipation: number | null;
 	tag: 'MVP' | 'ACE' | null;
+	/** Solo en partidas de Arena: puesto final (1 a 8) o `null` si Riot no lo informó. */
+	arena?: { placement: number | null };
 }
 
 export interface ProfileChampionStat {
@@ -86,7 +88,7 @@ const WIDTH = 1200;
 const RENDER_SCALE = 1.5;
 export const MATCH_ROWS = 5;
 
-const C = {
+export const C = {
 	pageTop: '#06070d',
 	pageBottom: '#0a0b14',
 	card: '#0b0d14',
@@ -110,7 +112,7 @@ const C = {
 	green: '#5fe39a'
 };
 
-type FontName = 'inter' | 'rajdhani';
+export type FontName = 'inter' | 'rajdhani';
 
 /* -------------------------------------------------------------------------- */
 /*  Punto de entrada                                                           */
@@ -164,7 +166,7 @@ export async function renderProfileImage(data: ProfileRenderData): Promise<Buffe
 	return rasterize(svg);
 }
 
-function rasterize(svg: string): Buffer {
+export function rasterize(svg: string): Buffer {
 	const fontFiles = bundledFontFiles();
 	const resvg = new Resvg(svg, {
 		fitTo: { mode: 'zoom', value: RENDER_SCALE },
@@ -180,11 +182,11 @@ function rasterize(svg: string): Buffer {
 /*  Helpers de SVG                                                             */
 /* -------------------------------------------------------------------------- */
 
-function esc(value: string): string {
+export function esc(value: string): string {
 	return value.replace(/[<>&'"]/g, (char) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[char] ?? char);
 }
 
-interface TextOptions {
+export interface TextOptions {
 	font?: FontName;
 	size: number;
 	weight?: number;
@@ -193,7 +195,7 @@ interface TextOptions {
 	spacing?: number;
 }
 
-function text(x: number, y: number, content: string, o: TextOptions): string {
+export function text(x: number, y: number, content: string, o: TextOptions): string {
 	const family = o.font === 'rajdhani' ? 'Rajdhani' : 'Inter';
 	return `<text x="${x}" y="${y}" font-family="${family}" font-size="${o.size}" font-weight="${o.weight ?? 400}" fill="${o.fill ?? C.text}"${
 		o.anchor && o.anchor !== 'start' ? ` text-anchor="${o.anchor}"` : ''
@@ -207,7 +209,7 @@ const WIDTHS: Record<FontName, { space: number; narrow: number; wide: number; up
 };
 
 /** Ancho aproximado del texto (error medio ~5%). Alcanza para dimensionar pastillas y acomodar elementos en fila. */
-function textWidth(content: string, size: number, font: FontName = 'inter', spacing = 0): number {
+export function textWidth(content: string, size: number, font: FontName = 'inter', spacing = 0): number {
 	const table = WIDTHS[font];
 	let units = 0;
 	for (const char of content) {
@@ -226,15 +228,15 @@ function championLabel(ctx: Ctx, championName: string): string {
 	return ctx.names.get(championName) ?? championName.replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
-function truncate(value: string, max: number): string {
+export function truncate(value: string, max: number): string {
 	return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-function line(x1: number, y1: number, x2: number, y2: number, stroke = C.divider): string {
+export function line(x1: number, y1: number, x2: number, y2: number, stroke = C.divider): string {
 	return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="1"/>`;
 }
 
-interface ImageOptions {
+export interface ImageOptions {
 	radius?: number;
 	circle?: boolean;
 	fit?: 'slice' | 'meet';
@@ -243,7 +245,7 @@ interface ImageOptions {
 	opacity?: number;
 }
 
-function image(href: string | null | undefined, x: number, y: number, w: number, h: number, o: ImageOptions = {}): string {
+export function image(href: string | null | undefined, x: number, y: number, w: number, h: number, o: ImageOptions = {}): string {
 	const id = nextId('clip');
 	const clip = o.circle ? `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${w / 2}"/>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.radius ?? 0}"/>`;
 	const opacity = o.opacity !== undefined ? ` opacity="${o.opacity}"` : '';
@@ -259,7 +261,7 @@ function image(href: string | null | undefined, x: number, y: number, w: number,
 	return `<clipPath id="${id}">${clip}</clipPath><g clip-path="url(#${id})">${body}</g>`;
 }
 
-function pillShape(x: number, y: number, w: number, h: number, fill: string, stroke: string): string {
+export function pillShape(x: number, y: number, w: number, h: number, fill: string, stroke: string): string {
 	return `<rect x="${x + 0.65}" y="${y + 0.65}" width="${w - 1.3}" height="${h - 1.3}" rx="${(h - 1.3) / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.3"/>`;
 }
 
@@ -312,19 +314,19 @@ function distinctionIcon(ctx: Ctx, key: string, x: number, y: number, size: numb
 
 const APEX_TIERS = new Set(['MASTER', 'GRANDMASTER', 'CHALLENGER']);
 
-function tierName(rank: ProfileRank | undefined): string {
+export function tierName(rank: ProfileRank | undefined): string {
 	if (!rank) return 'UNRANKED';
 	const tier = rank.tier.toUpperCase();
 	return APEX_TIERS.has(tier) || !rank.division ? tier : `${tier} ${rank.division}`;
 }
 
-function tierColor(rank: ProfileRank | undefined): string {
+export function tierColor(rank: ProfileRank | undefined): string {
 	const tier = (rank?.tier ?? 'UNRANKED').toUpperCase();
 	const key = (Object.keys(ELO_TIERS) as Array<keyof typeof ELO_TIERS>).find((candidate) => candidate.toUpperCase() === tier);
 	return key ? ELO_TIERS[key].color : ELO_TIERS.Unranked.color;
 }
 
-function winRate(wins: number, losses: number): number {
+export function winRate(wins: number, losses: number): number {
 	return wins + losses > 0 ? Math.round((wins / (wins + losses)) * 100) : 0;
 }
 
@@ -607,9 +609,12 @@ function historyCard(ctx: Ctx, data: ProfileRenderData): { svg: string; bottom: 
 
 function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 	const out: string[] = [];
-	const tone = match.remake ? 'neutral' : match.win ? 'win' : 'loss';
+	// En Arena el resultado depende del puesto: los 4 mejores equipos ganan.
+	const placement = match.arena?.placement ?? null;
+	const won = placement !== null ? placement <= ARENA_TEAMS / 2 : match.win;
+	const tone = match.remake ? 'neutral' : won ? 'win' : 'loss';
 	const accent = tone === 'win' ? C.win : tone === 'loss' ? C.loss : C.neutral;
-	const label = tone === 'win' ? 'VICTORIA' : tone === 'loss' ? 'DERROTA' : 'REMAKE';
+	const label = match.remake ? 'REMAKE' : placement !== null ? `${placement}º PUESTO` : tone === 'win' ? 'VICTORIA' : 'DERROTA';
 	const labelColor = tone === 'win' ? C.winText : tone === 'loss' ? C.lossText : C.muted;
 	const border = tone === 'win' ? C.winBorder : tone === 'loss' ? C.lossBorder : C.panelBorder;
 	const gradient = nextId('row');
@@ -644,7 +649,7 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 	// KDA
 	const ratio = ((match.kills + match.assists) / Math.max(1, match.deaths)).toFixed(1);
 	out.push(text(384, y + 45, `${match.kills} / ${match.deaths} / ${match.assists}`, { font: 'rajdhani', size: 26, weight: 700, fill: C.strong }));
-	out.push(text(384, y + 69, `${ratio} KDA${match.cs !== null ? ` · ${match.cs} CS` : ''}`, { size: 14.5, fill: '#9aa0b8' }));
+	out.push(text(384, y + 69, `${ratio} KDA${match.cs !== null && !match.arena ? ` · ${match.cs} CS` : ''}`, { size: 14.5, fill: '#9aa0b8' }));
 
 	// Items (hasta 6) y trinket en su lugar fijo, así quedan alineados entre filas
 	match.items.slice(0, 6).forEach((item, index) => {
@@ -657,8 +662,10 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 		out.push(`<circle cx="770.5" cy="${y + 47.5}" r="16" fill="none" stroke="#3a3f58"/>`);
 	}
 
-	// Equipos
-	if (match.teams) {
+	// Equipos (o puesto final en Arena)
+	if (match.arena) {
+		out.push(arenaPanel(placement, y, labelColor, accent));
+	} else if (match.teams) {
 		out.push(line(802, y + 14, 802, y + 80, '#23262f'));
 		out.push(teamGrid(ctx, match.teams.ally, 812, y));
 		out.push(text(924, y + 53, 'vs', { size: 14, weight: 500, fill: '#8a90a6', anchor: 'middle' }));
@@ -679,6 +686,30 @@ function matchRow(ctx: Ctx, match: ProfileMatchRow, y: number): string {
 		out.push(text(center, y + 74, match.tag, { size: 12.5, weight: 700, fill: gold ? '#f2c24f' : '#bba9ff', anchor: 'middle', spacing: 0.4 }));
 	}
 
+	return out.join('');
+}
+
+/** Panel de Arena: en lugar de los dos equipos de 5, muestra el puesto final entre los 8 duos. */
+function arenaPanel(placement: number | null, y: number, labelColor: string, accent: string): string {
+	const out: string[] = [line(802, y + 14, 802, y + 80, '#23262f')];
+
+	if (placement === null) {
+		out.push(text(980, y + 53, 'Puesto no disponible', { size: 14.5, fill: C.faint, anchor: 'middle' }));
+		return out.join('');
+	}
+
+	const top = placement <= ARENA_TEAMS / 2;
+	out.push(text(850, y + 59, `${placement}º`, { font: 'rajdhani', size: 42, weight: 700, fill: labelColor, anchor: 'middle' }));
+	out.push(text(896, y + 34, 'PUESTO FINAL', { size: 12.5, weight: 500, fill: C.faint, spacing: 1.4 }));
+
+	// Una barra por equipo: la propia se ilumina y hay un corte entre el top 4 y el resto.
+	for (let index = 0; index < ARENA_TEAMS; index++) {
+		const x = 896 + index * 29 + (index >= ARENA_TEAMS / 2 ? 10 : 0);
+		const own = index === placement - 1;
+		out.push(`<rect x="${x}" y="${y + 42}" width="23" height="10" rx="3" fill="${own ? accent : '#20232f'}"/>`);
+	}
+
+	out.push(text(896, y + 76, `${top ? 'Top 4' : 'Fuera del top 4'} · de ${ARENA_TEAMS} equipos`, { size: 14, fill: C.soft }));
 	return out.join('');
 }
 

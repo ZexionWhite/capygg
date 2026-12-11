@@ -1,20 +1,32 @@
-import { REGIONS } from '../constants';
-import type { Region } from '../types';
+import { REGIONS } from '../constants.js';
+import type { Region } from '../types/index.js';
 import type {
 	RiotAccountResponse,
+	RiotActiveGame,
+	RiotChampionRotation,
 	RiotApiErrorKind,
 	RiotChampionMastery,
 	RiotLeagueEntry,
 	RiotMatchDetails,
 	RiotMatchSummary,
 	RiotSummonerResponse
-} from '../types/riot';
-import { createLogger } from '../logger';
-import { riotRateLimiter, riotRequestQueue } from './request-queue';
-import type { RiotRequestPriority } from './request-queue';
+} from '../types/riot.js';
+import { createLogger } from '../logger.js';
+import { riotRateLimiter, riotRequestQueue } from './request-queue.js';
+import type { RiotRequestPriority } from './request-queue.js';
+import { riotFetch } from './fetch.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const logger = createLogger('riot');
+/**
+ * Account-V1 solo existe en los clusters americas, asia y europe: las cuentas son globales, así que OCE (cuyo cluster de
+ * partidas es `sea`) consulta la cuenta por americas.
+ */
+function accountRoute(region: Region): string {
+	const route: string = REGIONS[region].regionalRoute;
+	return route === 'sea' ? 'americas' : route;
+}
+
 export class RiotApiError extends Error {
 	public constructor(
 		public readonly kind: RiotApiErrorKind,
@@ -35,7 +47,7 @@ export class RiotClient {
 		region: Region,
 		priority: RiotRequestPriority = 'normal'
 	): Promise<RiotAccountResponse> {
-		const route = REGIONS[region].regionalRoute;
+		const route = accountRoute(region);
 		const data = await this.request<unknown>(
 			`https://${route}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`,
 			priority
@@ -49,7 +61,7 @@ export class RiotClient {
 	}
 
 	public async getAccountByPuuid(puuid: string, region: Region, priority: RiotRequestPriority = 'normal'): Promise<RiotAccountResponse> {
-		const route = REGIONS[region].regionalRoute;
+		const route = accountRoute(region);
 		const data = await this.request<unknown>(
 			`https://${route}.api.riotgames.com/riot/account/v1/accounts/by-puuid/${encodeURIComponent(puuid)}`,
 			priority
@@ -94,6 +106,34 @@ export class RiotClient {
 		);
 		if (!this.isLeagueEntriesResponse(data)) throw new RiotApiError('UNKNOWN', 'Riot returned an invalid TFT response.');
 		return data;
+	}
+
+	/** Partida en vivo de un jugador. Devuelve `null` si no está jugando (Riot responde 404 en ese caso). */
+	public async getActiveGameByPuuid(puuid: string, region: Region, priority: RiotRequestPriority = 'normal'): Promise<RiotActiveGame | null> {
+		const platform = REGIONS[region].platform;
+
+		try {
+			const data = await this.request<unknown>(
+				`https://${platform}.api.riotgames.com/lol/spectator/v5/active-games/by-summoner/${encodeURIComponent(puuid)}`,
+				priority
+			);
+			if (!this.isActiveGameResponse(data)) throw new RiotApiError('UNKNOWN', 'Riot returned an invalid active game response.');
+			return data;
+		} catch (error) {
+			if (error instanceof RiotApiError && error.kind === 'NOT_FOUND') return null;
+			throw error;
+		}
+	}
+
+	/** Campeones de la rotación gratuita de la semana. */
+	public async getChampionRotation(region: Region, priority: RiotRequestPriority = 'background'): Promise<RiotChampionRotation> {
+		const platform = REGIONS[region].platform;
+		const data = await this.request<unknown>(`https://${platform}.api.riotgames.com/lol/platform/v3/champion-rotations`, priority);
+		const value = data as Partial<RiotChampionRotation> | null;
+		if (!value || !Array.isArray(value.freeChampionIds) || !value.freeChampionIds.every((id) => typeof id === 'number')) {
+			throw new RiotApiError('UNKNOWN', 'Riot returned an invalid champion rotation response.');
+		}
+		return value as RiotChampionRotation;
 	}
 
 	public async getChampionMasteriesByPuuid(
@@ -214,7 +254,6 @@ export class RiotClient {
 			throw new RiotApiError('KEY_INVALID_OR_EXPIRED', 'RIOT_API_KEY is not configured.', 401);
 		}
 
-		const apiKey = this.apiKey;
 		const endpoint = this.endpointLabel(url);
 		const rateLimitRegion = new URL(url).hostname;
 
@@ -228,8 +267,7 @@ export class RiotClient {
 					const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 					try {
-						const result = await fetch(url, {
-							headers: { 'X-Riot-Token': apiKey },
+						const result = await riotFetch(url, {
 							signal: controller.signal
 						});
 
@@ -304,7 +342,9 @@ export class RiotClient {
 		return new URL(url).pathname
 			.replace(/\/by-riot-id\/[^/]+\/[^/]+/i, '/by-riot-id/:gameName/:tagLine')
 			.replace(/\/by-puuid\/[^/]+/i, '/by-puuid/:puuid')
-			.replace(/\/matches\/[^/]+/i, '/matches/:matchId');
+			.replace(/\/by-summoner\/[^/]+/i, '/by-summoner/:puuid')
+			// `by-puuid` (lista de partidas) no es un matchId: sin la exclusión quedaba como /matches/:matchId/:puuid/ids.
+			.replace(/\/matches\/(?!by-puuid\/)[^/]+/i, '/matches/:matchId');
 	}
 
 	private errorForStatus(status: number, body = ''): RiotApiError {
@@ -344,6 +384,21 @@ export class RiotClient {
 					typeof value.wins === 'number' &&
 					typeof value.losses === 'number'
 				);
+			})
+		);
+	}
+
+	private isActiveGameResponse(data: unknown): data is RiotActiveGame {
+		if (!data || typeof data !== 'object') return false;
+		const value = data as Record<string, unknown>;
+		return (
+			typeof value.gameId === 'number' &&
+			typeof value.gameStartTime === 'number' &&
+			Array.isArray(value.participants) &&
+			value.participants.every((participant) => {
+				if (!participant || typeof participant !== 'object') return false;
+				const entry = participant as Record<string, unknown>;
+				return typeof entry.championId === 'number' && typeof entry.teamId === 'number';
 			})
 		);
 	}
@@ -449,6 +504,21 @@ export class RiotClient {
 				return typeof participantValue.puuid === 'string' && typeof participantValue.placement === 'number';
 			})
 		);
+	}
+
+	/**
+	 * Lightweight health check — tries the champion rotation endpoint.
+	 * Uses the same method that works in challenges (LAS region).
+	 */
+	public async healthCheck(): Promise<boolean> {
+		if (!this.apiKey) return false;
+
+		try {
+			await this.getChampionRotation('LAS', 'background');
+			return true;
+		} catch {
+			return false;
+		}
 	}
 }
 

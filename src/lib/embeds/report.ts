@@ -1,5 +1,6 @@
 import type { ContainerBuilder, User } from 'discord.js';
-import { COLORS, container, divider, text, unixTime } from '../ui';
+import { card, divider, text, unixTime } from '../ui.js';
+import { CustomEmoji } from '../custom-emojis.js';
 
 export function buildErrorReportMessage(
 	user: User,
@@ -14,18 +15,11 @@ export function buildErrorReportMessage(
 		.map((line) => `> ${line}`)
 		.join('\n');
 
-	return container(COLORS.danger)
-		.addTextDisplayComponents(
-			text('### 🐞 Nuevo reporte de error'),
-			text(
-				[
-					`**Usuario:** <@${user.id}> (${user.username} · \`${user.id}\`)`,
-					`**Categoría:** ${category.slice(0, 100)}`,
-					`**Referencia:** ${(reference || 'No especificada').slice(0, 200)}`,
-					`**Fecha:** <t:${unixTime(createdAt)}:F>`
-				].join('\n')
-			)
-		)
+	const details = [`**De:** <@${user.id}> (${user.username} · \`${user.id}\`)`, `**Tipo:** ${category.slice(0, 100)}`];
+	if (reference) details.push(`**Dato extra:** ${reference.slice(0, 200)}`);
+
+	return card()
+		.addTextDisplayComponents(text(`## ${CustomEmoji.bug} Nuevo reporte`), text(details.join('\n')))
 		.addSeparatorComponents(divider())
-		.addTextDisplayComponents(text(`**Descripción**\n${quotedDescription}`));
+		.addTextDisplayComponents(text(`**Qué pasó**\n${quotedDescription}`), text(`-# Enviado <t:${unixTime(createdAt)}:F>`));
 }
