@@ -1,0 +1,524 @@
+{
+	"ddragonVersion": "16.24.1",
+	"champions": {
+		"Aatrox": {
+			"source": "cdragon-centered"
+		},
+		"Ahri": {
+			"source": "cdragon-centered"
+		},
+		"Akali": {
+			"source": "cdragon-centered"
+		},
+		"Akshan": {
+			"source": "cdragon-centered"
+		},
+		"Alistar": {
+			"source": "cdragon-centered"
+		},
+		"Ambessa": {
+			"source": "cdragon-centered"
+		},
+		"Amumu": {
+			"source": "cdragon-centered"
+		},
+		"Anivia": {
+			"source": "cdragon-centered"
+		},
+		"Annie": {
+			"source": "cdragon-centered"
+		},
+		"Aphelios": {
+			"source": "cdragon-centered"
+		},
+		"Ashe": {
+			"source": "cdragon-centered"
+		},
+		"AurelionSol": {
+			"source": "cdragon-centered"
+		},
+		"Aurora": {
+			"source": "cdragon-centered"
+		},
+		"Azir": {
+			"source": "cdragon-centered"
+		},
+		"Bard": {
+			"source": "cdragon-centered"
+		},
+		"Belveth": {
+			"source": "cdragon-centered"
+		},
+		"Blitzcrank": {
+			"source": "cdragon-centered"
+		},
+		"Brand": {
+			"source": "cdragon-centered"
+		},
+		"Braum": {
+			"source": "cdragon-centered"
+		},
+		"Briar": {
+			"source": "cdragon-centered"
+		},
+		"Caitlyn": {
+			"source": "cdragon-centered"
+		},
+		"Camille": {
+			"source": "cdragon-centered"
+		},
+		"Cassiopeia": {
+			"source": "cdragon-centered"
+		},
+		"Chogath": {
+			"source": "cdragon-centered"
+		},
+		"Corki": {
+			"source": "cdragon-centered"
+		},
+		"Darius": {
+			"source": "cdragon-centered"
+		},
+		"Diana": {
+			"source": "cdragon-centered"
+		},
+		"Draven": {
+			"source": "cdragon-centered"
+		},
+		"DrMundo": {
+			"source": "cdragon-centered"
+		},
+		"Ekko": {
+			"source": "cdragon-centered"
+		},
+		"Elise": {
+			"source": "cdragon-centered"
+		},
+		"Evelynn": {
+			"source": "cdragon-centered"
+		},
+		"Ezreal": {
+			"source": "cdragon-centered"
+		},
+		"Fiddlesticks": {
+			"source": "cdragon-centered"
+		},
+		"Fiora": {
+			"source": "cdragon-centered"
+		},
+		"Fizz": {
+			"source": "cdragon-centered"
+		},
+		"Galio": {
+			"source": "cdragon-centered"
+		},
+		"Gangplank": {
+			"source": "cdragon-centered"
+		},
+		"Garen": {
+			"source": "cdragon-centered"
+		},
+		"Gnar": {
+			"source": "cdragon-centered"
+		},
+		"Gragas": {
+			"source": "cdragon-centered"
+		},
+		"Graves": {
+			"source": "cdragon-centered"
+		},
+		"Gwen": {
+			"source": "cdragon-centered"
+		},
+		"Hecarim": {
+			"source": "cdragon-centered"
+		},
+		"Heimerdinger": {
+			"source": "cdragon-centered"
+		},
+		"Hwei": {
+			"source": "cdragon-centered"
+		},
+		"Illaoi": {
+			"source": "cdragon-centered"
+		},
+		"Irelia": {
+			"source": "cdragon-centered"
+		},
+		"Ivern": {
+			"source": "cdragon-centered"
+		},
+		"Janna": {
+			"source": "cdragon-centered"
+		},
+		"JarvanIV": {
+			"source": "cdragon-centered"
+		},
+		"Jax": {
+			"source": "cdragon-centered"
+		},
+		"Jayce": {
+			"source": "cdragon-centered"
+		},
+		"Jhin": {
+			"source": "cdragon-centered"
+		},
+		"Jinx": {
+			"source": "cdragon-centered"
+		},
+		"Kaisa": {
+			"source": "cdragon-centered"
+		},
+		"Kalista": {
+			"source": "cdragon-centered"
+		},
+		"Karma": {
+			"source": "cdragon-centered"
+		},
+		"Karthus": {
+			"source": "cdragon-centered"
+		},
+		"Kassadin": {
+			"source": "cdragon-centered"
+		},
+		"Katarina": {
+			"source": "cdragon-centered"
+		},
+		"Kayle": {
+			"source": "cdragon-centered"
+		},
+		"Kayn": {
+			"source": "cdragon-centered"
+		},
+		"Kennen": {
+			"source": "cdragon-centered"
+		},
+		"Khazix": {
+			"source": "cdragon-centered"
+		},
+		"Kindred": {
+			"source": "cdragon-centered"
+		},
+		"Kled": {
+			"source": "cdragon-centered"
+		},
+		"KogMaw": {
+			"source": "cdragon-centered"
+		},
+		"KSante": {
+			"source": "cdragon-centered"
+		},
+		"Leblanc": {
+			"source": "cdragon-centered"
+		},
+		"LeeSin": {
+			"source": "cdragon-centered"
+		},
+		"Leona": {
+			"source": "cdragon-centered"
+		},
+		"Lillia": {
+			"source": "cdragon-centered"
+		},
+		"Lissandra": {
+			"source": "cdragon-centered"
+		},
+		"Locke": {
+			"source": "cdragon-centered"
+		},
+		"Lucian": {
+			"source": "cdragon-centered"
+		},
+		"Lulu": {
+			"source": "cdragon-centered"
+		},
+		"Lux": {
+			"source": "cdragon-centered"
+		},
+		"Malphite": {
+			"source": "cdragon-centered"
+		},
+		"Malzahar": {
+			"source": "cdragon-centered"
+		},
+		"Maokai": {
+			"source": "cdragon-centered"
+		},
+		"MasterYi": {
+			"source": "cdragon-centered"
+		},
+		"Mel": {
+			"source": "cdragon-centered"
+		},
+		"Milio": {
+			"source": "cdragon-centered"
+		},
+		"MissFortune": {
+			"source": "cdragon-centered"
+		},
+		"MonkeyKing": {
+			"source": "cdragon-centered"
+		},
+		"Mordekaiser": {
+			"source": "cdragon-centered"
+		},
+		"Morgana": {
+			"source": "cdragon-centered"
+		},
+		"Naafiri": {
+			"source": "cdragon-centered"
+		},
+		"Nami": {
+			"source": "cdragon-centered"
+		},
+		"Nasus": {
+			"source": "cdragon-centered"
+		},
+		"Nautilus": {
+			"source": "cdragon-centered"
+		},
+		"Neeko": {
+			"source": "cdragon-centered"
+		},
+		"Nidalee": {
+			"source": "cdragon-centered"
+		},
+		"Nilah": {
+			"source": "cdragon-centered"
+		},
+		"Nocturne": {
+			"source": "cdragon-centered"
+		},
+		"Nunu": {
+			"source": "cdragon-centered"
+		},
+		"Olaf": {
+			"source": "cdragon-centered"
+		},
+		"Orianna": {
+			"source": "cdragon-centered"
+		},
+		"Ornn": {
+			"source": "cdragon-centered"
+		},
+		"Pantheon": {
+			"source": "cdragon-centered"
+		},
+		"Poppy": {
+			"source": "cdragon-centered"
+		},
+		"Pyke": {
+			"source": "cdragon-centered"
+		},
+		"Qiyana": {
+			"source": "cdragon-centered"
+		},
+		"Quinn": {
+			"source": "cdragon-centered"
+		},
+		"Rakan": {
+			"source": "cdragon-centered"
+		},
+		"Rammus": {
+			"source": "cdragon-centered"
+		},
+		"RekSai": {
+			"source": "cdragon-centered"
+		},
+		"Rell": {
+			"source": "cdragon-centered"
+		},
+		"Renata": {
+			"source": "cdragon-centered"
+		},
+		"Renekton": {
+			"source": "cdragon-centered"
+		},
+		"Rengar": {
+			"source": "cdragon-centered"
+		},
+		"Riven": {
+			"source": "cdragon-centered"
+		},
+		"Rumble": {
+			"source": "cdragon-centered"
+		},
+		"Ryze": {
+			"source": "cdragon-centered"
+		},
+		"Samira": {
+			"source": "cdragon-centered"
+		},
+		"Sejuani": {
+			"source": "cdragon-centered"
+		},
+		"Senna": {
+			"source": "cdragon-centered"
+		},
+		"Seraphine": {
+			"source": "cdragon-centered"
+		},
+		"Sett": {
+			"source": "cdragon-centered"
+		},
+		"Shaco": {
+			"source": "cdragon-centered"
+		},
+		"Shen": {
+			"source": "cdragon-centered"
+		},
+		"Shyvana": {
+			"source": "cdragon-centered"
+		},
+		"Singed": {
+			"source": "cdragon-centered"
+		},
+		"Sion": {
+			"source": "cdragon-centered"
+		},
+		"Sivir": {
+			"source": "cdragon-centered"
+		},
+		"Skarner": {
+			"source": "cdragon-centered"
+		},
+		"Smolder": {
+			"source": "cdragon-centered"
+		},
+		"Sona": {
+			"source": "cdragon-centered"
+		},
+		"Soraka": {
+			"source": "cdragon-centered"
+		},
+		"Swain": {
+			"source": "cdragon-centered"
+		},
+		"Sylas": {
+			"source": "cdragon-centered"
+		},
+		"Syndra": {
+			"source": "cdragon-centered"
+		},
+		"TahmKench": {
+			"source": "cdragon-centered"
+		},
+		"Taliyah": {
+			"source": "cdragon-centered"
+		},
+		"Talon": {
+			"source": "cdragon-centered"
+		},
+		"Taric": {
+			"source": "cdragon-centered"
+		},
+		"Teemo": {
+			"source": "cdragon-centered"
+		},
+		"Thresh": {
+			"source": "cdragon-centered"
+		},
+		"Tristana": {
+			"source": "cdragon-centered"
+		},
+		"Trundle": {
+			"source": "cdragon-centered"
+		},
+		"Tryndamere": {
+			"source": "cdragon-centered"
+		},
+		"TwistedFate": {
+			"source": "cdragon-centered"
+		},
+		"Twitch": {
+			"source": "cdragon-centered"
+		},
+		"Udyr": {
+			"source": "cdragon-centered"
+		},
+		"Urgot": {
+			"source": "cdragon-centered"
+		},
+		"Varus": {
+			"source": "cdragon-centered"
+		},
+		"Vayne": {
+			"source": "cdragon-centered"
+		},
+		"Veigar": {
+			"source": "cdragon-centered"
+		},
+		"Velkoz": {
+			"source": "cdragon-centered"
+		},
+		"Vex": {
+			"source": "cdragon-centered"
+		},
+		"Vi": {
+			"source": "cdragon-centered"
+		},
+		"Viego": {
+			"source": "cdragon-centered"
+		},
+		"Viktor": {
+			"source": "cdragon-centered"
+		},
+		"Vladimir": {
+			"source": "cdragon-centered"
+		},
+		"Volibear": {
+			"source": "cdragon-centered"
+		},
+		"Warwick": {
+			"source": "cdragon-centered"
+		},
+		"Xayah": {
+			"source": "cdragon-centered"
+		},
+		"Xerath": {
+			"source": "cdragon-centered"
+		},
+		"XinZhao": {
+			"source": "cdragon-centered"
+		},
+		"Yasuo": {
+			"source": "cdragon-centered"
+		},
+		"Yone": {
+			"source": "cdragon-centered"
+		},
+		"Yorick": {
+			"source": "cdragon-centered"
+		},
+		"Yunara": {
+			"source": "cdragon-centered"
+		},
+		"Yuumi": {
+			"source": "cdragon-centered"
+		},
+		"Zaahen": {
+			"source": "cdragon-centered"
+		},
+		"Zac": {
+			"source": "cdragon-centered"
+		},
+		"Zed": {
+			"source": "cdragon-centered"
+		},
+		"Zeri": {
+			"source": "cdragon-centered"
+		},
+		"Ziggs": {
+			"source": "cdragon-centered"
+		},
+		"Zilean": {
+			"source": "cdragon-centered"
+		},
+		"Zoe": {
+			"source": "cdragon-centered"
+		},
+		"Zyra": {
+			"source": "cdragon-centered"
+		}
+	}
+}

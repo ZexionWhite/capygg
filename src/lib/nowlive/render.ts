@@ -3,6 +3,7 @@ import { nextId } from '../profile/icons.js';
 import { C, image, line, pillShape, rasterize, text, textWidth, tierColor, type ProfileRank } from '../profile/render.js';
 import { formatClock } from '../profile/stats.js';
 import { CARD_W, CARD_X, cardRect, crestImage, fitText, footer, iconGroup, minicrestPath, swordsIcon, tierParts, WIDTH, type Ctx } from '../leaderboard/render.js';
+import { championArt, type ChampionArt } from './champion-art.js';
 import type { Position } from './positions.js';
 
 /* -------------------------------------------------------------------------- */
@@ -94,10 +95,13 @@ const MAX_MEMBERS_SHOWN = 6;
 const LOBBY_X = 812;
 const LOBBY_ICON = 58;
 
-/** Dónde queda la cara del campeón dentro de su splash: 0..1 de izquierda a derecha y de arriba hacia abajo. */
-const SPLASH_FOCUS_X = 0.5;
-const SPLASH_FOCUS_Y = 0.3;
-/** Alto que se le da al splash dentro del banner, en veces el alto del banner (a más, más zoom sobre la cara). */
+/**
+ * Dónde queda la cara del campeón dentro de su imagen: 0..1 de izquierda a derecha y de arriba hacia abajo.
+ * En el splash centrado de Riot el campeón ya viene al medio; en el splash original (fallback) puede estar en cualquier lado.
+ */
+const CENTERED_FOCUS = { x: 0.5, y: 0.36 };
+const ORIGINAL_FOCUS = { x: 0.5, y: 0.3 };
+/** Alto que se le da al arte dentro del banner, en veces el alto del banner (a más, más zoom sobre la cara). */
 const SPLASH_ZOOM = 3.6;
 /** La cara queda a esta distancia del borde derecho del banner (entre el elo y la línea). */
 const SPLASH_FACE_FROM_RIGHT = 120;
@@ -108,6 +112,9 @@ const RANK_CHIP_W = 176;
 
 const POSITION_FILE: Record<Position, PositionKey> = { TOP: 'TOP', JUNGLE: 'JUNGLE', MIDDLE: 'MID', BOTTOM: 'ADC', UTILITY: 'SUPPORT' };
 const POSITION_LABEL: Record<Position, string> = { TOP: 'Top', JUNGLE: 'Jungla', MIDDLE: 'Mid', BOTTOM: 'ADC', UTILITY: 'Support' };
+
+/** Contexto de dibujo del leaderboard más el arte de campeón de este render. */
+type LiveCtx = Ctx & { art: Map<string, ChampionArt | null> };
 
 /* -------------------------------------------------------------------------- */
 /*  Punto de entrada                                                           */
@@ -140,9 +147,10 @@ export async function renderNowLiveImage(data: NowLiveRenderData): Promise<Buffe
 
 	const remote = new Map<string, string | null>();
 	const local = new Map<string, string | null>();
+	const art = new Map<string, ChampionArt | null>();
 
 	await Promise.all([
-		...[...splashes].map(async (key) => remote.set(urls.splash(key), await remoteImageAny([urls.splash(key)]))),
+		...[...splashes].map(async (key) => art.set(key, await championArt(key, urls.splash(key)))),
 		...[...icons].map(async (key) => remote.set(urls.champion(key), await remoteImageAny([urls.champion(key)]))),
 		...[...tiers].map(async (tier) => {
 			local.set(`emblem:${tier}`, await localImage(rankEmblemPath(tier), { size: 320 }));
@@ -152,7 +160,7 @@ export async function renderNowLiveImage(data: NowLiveRenderData): Promise<Buffe
 		localImage('brand/capygg.png', { size: 128 }).then((value) => local.set('logo', value))
 	]);
 
-	return rasterize(buildSvg(data, { remote, local, urls, now: data.now ?? new Date() }));
+	return rasterize(buildSvg(data, { remote, local, urls, art, now: data.now ?? new Date() }));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -295,7 +303,7 @@ interface Banner {
 	body: string;
 }
 
-function playerBanner(ctx: Ctx, player: LivePlayer, x: number, y: number, w: number, h: number, options: BannerOptions): Banner {
+function playerBanner(ctx: LiveCtx, player: LivePlayer, x: number, y: number, w: number, h: number, options: BannerOptions): Banner {
 	const out: string[] = [];
 	const clip = nextId('nlbn');
 	const fade = nextId('nlfd');
@@ -304,7 +312,7 @@ function playerBanner(ctx: Ctx, player: LivePlayer, x: number, y: number, w: num
 	const accent = player.tracked ? ACCENT : sideColor;
 	const cy = y + h / 2;
 
-	const splash = player.championKey ? ctx.remote.get(ctx.urls.splash(player.championKey)) : null;
+	const art = player.championKey ? ctx.art.get(player.championKey) : null;
 	const icon = player.championKey ? ctx.remote.get(ctx.urls.champion(player.championKey)) : null;
 
 	// El degradé oscuro se acomoda según dónde queda la cara: opaco bajo el texto y casi transparente sobre el campeón.
@@ -322,12 +330,13 @@ function playerBanner(ctx: Ctx, player: LivePlayer, x: number, y: number, w: num
 	out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="${BASE}"/>`);
 	out.push(`<g clip-path="url(#${clip})">`);
 
-	if (splash) {
+	if (art) {
+		const focus = art.centered ? CENTERED_FOCUS : ORIGINAL_FOCUS;
 		const sh = h * SPLASH_ZOOM;
 		const sw = sh / SPLASH_RATIO;
-		const sx = x + faceAt - sw * SPLASH_FOCUS_X;
-		const sy = cy - sh * SPLASH_FOCUS_Y;
-		out.push(`<image xlink:href="${splash}" x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="${sh.toFixed(1)}" preserveAspectRatio="xMidYMid slice"/>`);
+		const sx = x + faceAt - sw * focus.x;
+		const sy = cy - sh * focus.y;
+		out.push(`<image xlink:href="${art.href}" x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="${sh.toFixed(1)}" preserveAspectRatio="xMidYMid slice"/>`);
 	} else if (icon) {
 		// Sin splash: el ícono del campeón, grande y tenue, en el lugar de la imagen.
 		out.push(`<image xlink:href="${icon}" x="${x + w - h * 1.5}" y="${y - h * 0.25}" width="${h * 1.5}" height="${h * 1.5}" preserveAspectRatio="xMidYMid slice" opacity="0.5"/>`);
@@ -403,7 +412,7 @@ function playerBanner(ctx: Ctx, player: LivePlayer, x: number, y: number, w: num
 }
 
 /** Dibuja banners en una columna. Los resplandores van primero para no tapar al banner de arriba. */
-function bannerColumn(ctx: Ctx, players: readonly LivePlayer[], x: number, y: number, w: number, options: BannerOptions): string {
+function bannerColumn(ctx: LiveCtx, players: readonly LivePlayer[], x: number, y: number, w: number, options: BannerOptions): string {
 	const banners = players.map((player, index) => playerBanner(ctx, player, x, y + index * BANNER_PITCH, w, BANNER_H, options));
 	return banners.map((banner) => banner.glow).join('') + banners.map((banner) => banner.body).join('');
 }
@@ -421,7 +430,7 @@ function teamHeading(label: string, color: string, x: number, y: number): string
 	return out.join('');
 }
 
-function detailBody(ctx: Ctx, game: LiveGameCard, top: number): { svg: string; bottom: number } {
+function detailBody(ctx: LiveCtx, game: LiveGameCard, top: number): { svg: string; bottom: number } {
 	const out: string[] = [];
 	const lane = game.allies.concat(game.enemies).some((player) => player.position !== null);
 	const rows = Math.max(game.allies.length, game.enemies.length);
@@ -473,7 +482,7 @@ function lobbyPanel(ctx: Ctx, game: LiveGameCard, y: number, height: number): st
 	return out.join('');
 }
 
-function gameCard(ctx: Ctx, game: LiveGameCard, y: number): { svg: string; height: number } {
+function gameCard(ctx: LiveCtx, game: LiveGameCard, y: number): { svg: string; height: number } {
 	const out: string[] = [];
 	const hasLobby = !game.arena && game.allies.length > 0;
 	const shown = game.members.slice(0, MAX_MEMBERS_SHOWN);
@@ -541,7 +550,7 @@ function gameCard(ctx: Ctx, game: LiveGameCard, y: number): { svg: string; heigh
 /*  Documento                                                                  */
 /* -------------------------------------------------------------------------- */
 
-function buildSvg(data: NowLiveRenderData, ctx: Ctx): string {
+function buildSvg(data: NowLiveRenderData, ctx: LiveCtx): string {
 	const parts: string[] = [header(ctx, data)];
 	let y = CARDS_TOP;
 

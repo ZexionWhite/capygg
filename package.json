@@ -27,6 +27,7 @@
 		"string-width": "^9.0.0"
 	},
 	"devDependencies": {
+		"@release-it/conventional-changelog": "^11.0.1",
 		"@sapphire/cli": "^1.9.3",
 		"@sapphire/prettier-config": "^2.0.0",
 		"@sapphire/ts-config": "^5.0.3",
@@ -37,6 +38,7 @@
 		"@types/ws": "^8.18.1",
 		"prettier": "^3.9.6",
 		"prisma": "^7.10.1",
+		"release-it": "^20.2.1",
 		"tsc-watch": "^6.3.1",
 		"typescript": "^5.8.3"
 	},
@@ -51,7 +53,9 @@
 		"format": "prettier --write \"src/\"",
 		"tui": "npm run prisma:generate && npm run build && node dist/tui/index.js",
 		"start:bot": "npm run prisma:generate && npm run build && node dist/index.js",
-		"prisma:generate": "prisma generate"
+		"prisma:generate": "prisma generate",
+		"assets:sync": "node scripts/sync-champion-art.mjs",
+		"release": "release-it"
 	},
 	"prettier": "@sapphire/prettier-config",
 	"engines": {
