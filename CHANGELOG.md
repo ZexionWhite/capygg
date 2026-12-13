@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.0](https://github.com/ZexionWhite/capygg/compare/v1.5.0...v1.6.0) (2026-12-13)
+
+### Features
+
+* add auto-reply timeout feature for insulting messages ([d25a4c7](https://github.com/ZexionWhite/capygg/commit/d25a4c7890893fbdbb8ef46868348bb573548bd7))
+
 ## 1.5.0 (2026-12-11)
 
 ### Features
