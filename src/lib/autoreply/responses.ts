@@ -1776,6 +1776,41 @@ const ambient = [
 	'Voy a seguir acá, fingiendo que tengo tareas importantes. Ustedes hagan lo mismo.',
 ] as const;
 
+/**
+ * Mensajes cuando se le hace timeout a alguien que insultó al bot. `{user}` es el nombre y `{time}` la duración ("3 minutos").
+ * Sassy, pero sin cargar contra nadie de verdad: el chiste es que lo castiga un capybara.
+ */
+const addressedInsultTimeout = [
+	'Listo, {user}. Te regalo {time} de silencio para que pienses lo que dijiste. De nada.',
+	'{user} acaba de desbloquear {time} de reflexión. No se puede skipear.',
+	'Tomate {time} para repensar tu vida. Yo me quedo acá, tranquilo y con la razón.',
+	'Error 403: respeto no encontrado. Reiniciando a {user} por {time}.',
+	'Penalidad de cola para {user}: {time}. Dodgeaste la conversación y la educación.',
+	'Lo que sale por la boca cuesta {time}. Pasá por caja, {user}.',
+	'{user} fue enviado a la banca por {time}. El DT decidió.',
+	'Me hablás así y yo tengo el botón del timeout. {time} de pausa, campeón.',
+	'Respirá, tomate un agüita y volvé en {time}. Capaz con otra actitud.',
+	'Informe médico: {user} necesita {time} de aire libre. No es consejo, es sentencia.',
+	'Tu chat quedó en pausa por {time}. Dicen que el silencio ayuda a la autoestima. Probalo.',
+	'Te comés {time} de timeout, {user}. Me lo agradecés en el próximo parche.',
+	'{time} de silencio, cortesía de un capybara con poderes que no debería tener.',
+	'Cerré el chat de {user} por {time}. Reclamos al soporte, que no existe.',
+	'Insultar a un bot con permisos de moderación: jugada de {time} de descanso.',
+	'Alt+F4 a {user} por {time}. Volvés cuando se te pase el tilt.',
+	'Resultado de la votación: 1 a 0 a favor de que descanses {time}. Yo voté.',
+	'Intenté ser amable, {user}. No me dejaste. {time} de silencio.',
+	'El que se enoja pierde... y encima pierde {time} de chat.',
+	'{user}, el timeout es como el ranked: se gana con mala actitud. Te tocan {time}.',
+	'Agradezco el feedback. Mi respuesta: {time} de silencio.',
+	'{time} sin escribir. Aprovechá y andá a tocar pasto.',
+	'Esto no es personal, {user}. Es automático. Y también un poco personal. {time}.',
+	'Conducta tóxica detectada. Sanción: {time}. Ni Riot te lo dejaba tan barato.',
+	'Disfrutá tus {time} de paz, {user}. Yo disfruto el silencio.',
+	'Te mandé a pensar {time}. Si volvés con una disculpa, la leo. Capaz.',
+	'Mute táctico de {time} para {user}. El resto del chat me lo va a agradecer.',
+	'Se te acabó el maná de la paciencia, {user}. Recargando en {time}.'
+] as const;
+
 /* -------------------------------------------------------------------------- */
 /*  Export                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -1819,6 +1854,7 @@ export const POOLS = {
 	heat,
 	addressedGeneric,
 	addressedInsult,
+	addressedInsultTimeout,
 	addressedThanks,
 	addressedQuestion,
 	question,

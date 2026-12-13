@@ -440,6 +440,25 @@ export const ADDRESSED_INSULT = words(
 	'roto',
 	'lento'
 );
+/**
+ * Insultos que sí justifican un timeout. Es una lista mucho más corta que ADDRESSED_INSULT a propósito: esa incluye cosas
+ * como "lento", "roto" o "aburrido" (quejas, no insultos) y "boludo" (en Argentina suele ser cariñoso), y un timeout
+ * es una sanción de verdad. Se escriben ya normalizados (sin tildes ni mayúsculas).
+ */
+export const ADDRESSED_INSULT_STRONG = words(
+	'pelotudo',
+	'pelotuda',
+	'idiota',
+	'imbecil',
+	'gilipollas',
+	'inutil',
+	'basura',
+	'callate',
+	'cerra el orto',
+	'hijo de puta',
+	'andate a la mierda'
+);
+
 export const ADDRESSED_THANKS = words(
 	'gracias',
 	'graciass',

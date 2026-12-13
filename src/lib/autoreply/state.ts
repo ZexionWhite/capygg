@@ -6,6 +6,8 @@ const log = createLogger('autoreply');
 
 /** Servidores con el autoreply prendido. Es chico, así que se guarda entero en memoria. */
 const enabledGuilds = new Set<string>();
+/** Servidores donde, además, puede hacer timeout a quien lo insulta de verdad. */
+const timeoutGuilds = new Set<string>();
 let loading: Promise<void> | null = null;
 /** Si la lectura falla (por ejemplo, falta aplicar una migración) no se reintenta en cada mensaje, sino cada tanto. */
 const RETRY_AFTER_MS = 60_000;
@@ -17,9 +19,15 @@ export function ensureAutoReplyLoaded(): Promise<void> {
 	if (Date.now() < retryAt) return Promise.resolve();
 
 	loading = container.prisma.guild
-		.findMany({ where: { autoReplyEnabled: true }, select: { id: true } })
-		.then((rows: Array<{ id: string }>) => {
-			for (const row of rows) enabledGuilds.add(row.id);
+		.findMany({
+			where: { OR: [{ autoReplyEnabled: true }, { autoReplyTimeouts: true }] },
+			select: { id: true, autoReplyEnabled: true, autoReplyTimeouts: true }
+		})
+		.then((rows: Array<{ id: string; autoReplyEnabled: boolean; autoReplyTimeouts: boolean }>) => {
+			for (const row of rows) {
+				if (row.autoReplyEnabled) enabledGuilds.add(row.id);
+				if (row.autoReplyTimeouts) timeoutGuilds.add(row.id);
+			}
 		})
 		.catch((error: unknown) => {
 			loading = null;
@@ -46,4 +54,19 @@ export async function setAutoReplyEnabled(guildId: string, enabled: boolean): Pr
 		enabledGuilds.delete(guildId);
 		clearGuildBaits(guildId);
 	}
+}
+
+export function isAutoReplyTimeoutsEnabled(guildId: string): boolean {
+	return timeoutGuilds.has(guildId);
+}
+
+export async function setAutoReplyTimeoutsEnabled(guildId: string, enabled: boolean): Promise<void> {
+	await container.prisma.guild.upsert({
+		where: { id: guildId },
+		create: { id: guildId, autoReplyTimeouts: enabled },
+		update: { autoReplyTimeouts: enabled }
+	});
+
+	if (enabled) timeoutGuilds.add(guildId);
+	else timeoutGuilds.delete(guildId);
 }

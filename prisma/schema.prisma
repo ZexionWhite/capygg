@@ -16,6 +16,8 @@ model Guild {
   lfgChannelId    String?
   createdAt       DateTime @default(now())
   autoReplyEnabled Boolean  @default(false)
+  /// Si el autoreply puede aislar (timeout) a quien insulta de verdad al bot. Solo tiene efecto con autoReplyEnabled.
+  autoReplyTimeouts Boolean @default(false)
 }
 
 /// Preferencias de avisos del bot. Son por persona (no por servidor) y vienen activadas por defecto.

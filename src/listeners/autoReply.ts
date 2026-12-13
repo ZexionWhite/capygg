@@ -7,6 +7,7 @@ import {
 	MessageFlags,
 	PermissionFlagsBits,
 	TextDisplayBuilder,
+	type GuildMember,
 	type Message
 } from 'discord.js';
 import { AUTOREPLY } from '../lib/autoreply/config.js';
@@ -16,7 +17,8 @@ import { decide, type Addressing } from '../lib/autoreply/engine.js';
 import { pickMedia, type MediaPick } from '../lib/autoreply/media.js';
 import { BOT_NAME } from '../lib/autoreply/rules.js';
 import { normalize } from '../lib/autoreply/normalize.js';
-import { ensureAutoReplyLoaded, isAutoReplyEnabled } from '../lib/autoreply/state.js';
+import { ensureAutoReplyLoaded, isAutoReplyEnabled, isAutoReplyTimeoutsEnabled } from '../lib/autoreply/state.js';
+import { INSULT_TIMEOUT } from '../lib/autoreply/timeouts.js';
 import { createLogger } from '../lib/logger.js';
 import { cleanDisplayName } from '../lib/profile/stats.js';
 
@@ -27,6 +29,7 @@ const addressedCooldown = new CooldownMap();
 const ambientCooldown = new CooldownMap();
 const userCooldown = new CooldownMap();
 const guildHourly = new HourlyCounter(AUTOREPLY.guildHourlyCap);
+const timeoutHourly = new HourlyCounter(INSULT_TIMEOUT.guildHourlyCap);
 
 /** Contador por canal: permite respuestas encadenadas sin liberar el canal antes de tiempo. */
 const typing = new Map<string, number>();
@@ -153,11 +156,22 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			if (guildHourly.isFull(guildId, now)) return;
 		}
 
+		// Timeout: solo si el servidor lo activó y a esta persona realmente se la puede aislar.
+		let timeoutTarget: GuildMember | null = null;
+
+		if (addressing && isAutoReplyTimeoutsEnabled(guildId) && !timeoutHourly.isFull(guildId, now)) {
+			const member = message.member ?? (await guild.members.fetch(message.author.id).catch(() => null));
+
+			// `moderatable` ya descarta dueño, admins, roles por encima del bot y falta del permiso de aislar.
+			if (member?.moderatable && (member.communicationDisabledUntilTimestamp ?? 0) <= now) timeoutTarget = member;
+		}
+
 		const decision = decide({
 			content,
 			addressing,
 			allowAmbient: !ambientCooldown.isActive(channelId, now),
-			userName: speakableName(message)
+			userName: speakableName(message),
+			canTimeout: timeoutTarget !== null
 		});
 
 		if (!decision) return;
@@ -188,6 +202,8 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			ambientCooldown.start(channelId, AUTOREPLY.ambientChannelCooldownMs, now);
 		}
 
+		if (decision.timeoutMinutes) timeoutHourly.add(guildId, now);
+
 		// De vez en cuando, en lugar de un comentario suelto, CapyGG arma una mini-secuencia de bait.
 		if (
 			decision.kind === 'ambient' &&
@@ -215,7 +231,7 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 
 		// Si tocaba mandar solo una imagen y no hay ninguna disponible,
 		// contesta con una frase en lugar de quedarse callado.
-		const text = decision.text ?? (media ? null : (decision.fallbackText?.() ?? null));
+		let text = decision.text ?? (media ? null : (decision.fallbackText?.() ?? null));
 
 		if (!text && !media) return;
 
@@ -232,6 +248,14 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 				AUTOREPLY.typingMaxMs,
 				wait + Math.random() * 500
 			));
+
+			// El timeout se aplica justo antes de contestar. Si falla (permisos, jerarquía que cambió) se contesta como de costumbre,
+			// sin anunciar un castigo que no pasó.
+			if (decision.timeoutMinutes) {
+				const applied = await this.applyTimeout(timeoutTarget, decision.timeoutMinutes);
+				if (!applied) text = decision.onTimeoutFailure?.() ?? null;
+				if (!text && !media) return;
+			}
 
 			// Las imágenes por URL van en un mensaje Components V2 (sin la barra de color de los embeds).
 			const body = media?.type === 'url'
@@ -261,6 +285,20 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			);
 		} finally {
 			endTyping(channelId);
+		}
+	}
+
+	/** Aísla a la persona unos minutos. Devuelve `false` si Discord no lo permitió. */
+	private async applyTimeout(member: GuildMember | null, minutes: number): Promise<boolean> {
+		if (!member) return false;
+
+		try {
+			await member.timeout(minutes * 60_000, 'CapyGG: insultó al bot');
+			log.info(`Timeout de ${minutes} min a ${member.id} en ${member.guild.id}.`);
+			return true;
+		} catch (error) {
+			log.warn(`No pude aislar a ${member.id} en ${member.guild.id}.`, error);
+			return false;
 		}
 	}
 

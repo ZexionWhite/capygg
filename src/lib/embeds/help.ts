@@ -96,7 +96,7 @@ function commandsPage(context: HelpContext): string {
 			'`/force-verify` — vincula una cuenta a un miembro sin pasar por la verificación.',
 			'`/force-unlink` — desvincula la cuenta de un miembro.',
 			'`/force-otp` — le da el rol OTP a un miembro de forma manual.',
-			'`/autoreply` — activa o desactiva mis respuestas automáticas.'
+			'`/autoreply` — activa o desactiva mis respuestas automáticas, y si querés que a veces aísle (timeout) a quien me insulte de verdad.'
 		);
 	}
 
