@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.0](https://github.com/ZexionWhite/capygg/compare/v1.6.0...v1.7.0) (2026-12-14)
+
+### Features
+
+* implement notifications channel setup and player event detection ([edd5de8](https://github.com/ZexionWhite/capygg/commit/edd5de87e1361b4104d78027e7084d6801bedc56))
+
 ## [1.6.0](https://github.com/ZexionWhite/capygg/compare/v1.5.0...v1.6.0) (2026-12-13)
 
 ### Features
