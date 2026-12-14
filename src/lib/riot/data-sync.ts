@@ -6,6 +6,7 @@ import { isRegion } from '../types/index.js';
 import type { Region } from '../types/index.js';
 import type { RiotChampionMastery, RiotMatchParticipant } from '../types/riot.js';
 import { refreshStoredPuuid } from './account-sync.js';
+import { isArenaMatch } from '../profile/stats.js';
 import { RiotApiError, riotClient } from './client.js';
 import { getQueueLabel } from './queue-labels.js';
 import type { RiotRequestPriority } from './request-queue.js';
@@ -30,6 +31,8 @@ const BACKFILL_RUN_BUDGET_MS = 4 * 60 * 1_000;
 const BACKFILL_MS_PER_REQUEST = 2_000;
 /** Cuántas veces se intenta una página del backfill cuando fallan solo algunas partidas, antes de seguir sin ellas. */
 const BACKFILL_MAX_PAGE_ATTEMPTS = 3;
+/** Partidas de Arena sin puesto que ya se volvieron a pedir en esta ejecución, para no repetirlo en cada sincronización. */
+const arenaPlacementRetried = new Set<string>();
 /** Intentos por página (`puuid:offset`). Vive en memoria: si el bot se reinicia, se empieza de cero. */
 const backfillPageAttempts = new Map<string, number>();
 
@@ -192,13 +195,28 @@ async function ingestMatch(
 	const existing = await container.prisma.matchRecord.findUnique({
 		where: { matchId },
 		select: {
-			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true } }
+			queueId: true,
+			gameMode: true,
+			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true, placement: true } }
 		}
 	});
 
+	// Las partidas de Arena guardadas sin puesto se vuelven a pedir una vez (por ejecución del bot) para completarlo:
+	// los desafíos de Arena dependen de ese dato y las partidas viejas nunca se actualizaban.
+	const missingArenaPlacement =
+		existing !== null &&
+		isArenaMatch(existing.queueId, existing.gameMode) &&
+		existing.participants[0]?.placement == null &&
+		!arenaPlacementRetried.has(matchId);
+
 	// Matches stored before summoner spells and CS were saved are fetched once more to complete them.
-	if (existing && existing.participants[0]?.summoner1Id != null) {
+	if (existing && existing.participants[0]?.summoner1Id != null && !missingArenaPlacement) {
 		return 'present';
+	}
+
+	if (missingArenaPlacement) {
+		if (arenaPlacementRetried.size >= 2_000) arenaPlacementRetried.clear();
+		arenaPlacementRetried.add(matchId);
 	}
 
 	let details: Awaited<ReturnType<typeof riotClient.getMatchDetails>>;
@@ -570,7 +588,8 @@ function toParticipantCreateData(participant: RiotMatchParticipant) {
 		item4: participant.item4 ?? null,
 		item5: participant.item5 ?? null,
 		item6: participant.item6 ?? null,
-		placement: participant.placement ?? null,
+		// En Arena es el puesto (1 a 8). Fuera de Arena Riot manda 0, que se guarda como null. Si falta `placement` se prueba con el del dúo.
+		placement: participant.placement || participant.subteamPlacement || null,
 		// 0 = the mode has no summoner spells (e.g. Arena); keeps the column from staying null and triggering re-fetches.
 		summoner1Id: participant.summoner1Id ?? 0,
 		summoner2Id: participant.summoner2Id ?? 0,

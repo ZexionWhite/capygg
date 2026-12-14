@@ -92,6 +92,7 @@ function commandsPage(context: HelpContext): string {
 			'`/set-verify-channel` — publica el panel de verificación y elige dónde llegan los reportes.',
 			'`/set-lfg-channel` — elige el canal donde se publican `/lfg` y `/duo`.',
 			'`/set-challenges-channel` — elige los canales de los challenges semanales y del ranking mensual.',
+			'`/set-notifications-channel` — elige el canal de avisos: rachas, subidas y bajadas de elo, peaks e hitos.',
 			'`/challenges-admin` — activar, pausar, actualizar o regenerar los challenges.',
 			'`/force-verify` — vincula una cuenta a un miembro sin pasar por la verificación.',
 			'`/force-unlink` — desvincula la cuenta de un miembro.',

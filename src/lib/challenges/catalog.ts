@@ -1,4 +1,4 @@
-import { ARENA_QUEUE_IDS, LANE_ORDER, SR_QUEUE_IDS, type LaneKey } from '../profile/stats.js';
+import { ARENA_QUEUE_IDS, isArenaMatch, LANE_ORDER, SR_QUEUE_IDS, type LaneKey } from '../profile/stats.js';
 import type { ChallengeMatch, ChallengeParams, ChallengeParticipant, EvalContext, EvalResult } from './types.js';
 
 /* -------------------------------------------------------------------------- */
@@ -11,7 +11,8 @@ const ARAM_QUEUE_IDS: readonly number[] = [450, 2400];
 export const COUNTABLE_QUEUE_IDS: readonly number[] = [...new Set([...SR_QUEUE_IDS, ...ARAM_QUEUE_IDS, ...ARENA_QUEUE_IDS])];
 
 const isSummonersRift = (match: ChallengeMatch) => SR_QUEUE_IDS.includes(match.queueId);
-const isArena = (match: ChallengeMatch) => ARENA_QUEUE_IDS.includes(match.queueId);
+/** Misma regla que el perfil y la carga de partidas: por cola o por modo de juego (CHERRY), así un cambio de ID de cola de Riot no rompe Arena. */
+const isArena = (match: ChallengeMatch) => isArenaMatch(match.queueId, match.gameMode);
 
 /** En Arena se gana quedando entre los 4 primeros equipos; en el resto, ganando. */
 export function didWin(match: ChallengeMatch): boolean {

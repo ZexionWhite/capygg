@@ -113,7 +113,11 @@ export async function loadWeekMatches(accounts: readonly RiotAccount[], week: Pi
 	const mine: Array<MatchParticipant & { match: MatchRecord }> = await prisma.matchParticipant.findMany({
 		where: {
 			puuid: { in: accounts.map((account) => account.puuid) },
-			match: { queueId: { in: [...COUNTABLE_QUEUE_IDS] }, gameStartTimestamp: { gte: new Date(week.weekStart.getTime() - LOOKBACK_MS), lt: week.weekEnd } }
+			match: {
+				// Arena también se reconoce por su modo de juego: si Riot cambia el ID de la cola, igual cuenta.
+				OR: [{ queueId: { in: [...COUNTABLE_QUEUE_IDS] } }, { gameMode: 'CHERRY' }],
+				gameStartTimestamp: { gte: new Date(week.weekStart.getTime() - LOOKBACK_MS), lt: week.weekEnd }
+			}
 		},
 		include: { match: true }
 	});

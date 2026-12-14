@@ -58,6 +58,8 @@ export interface RiotMatchParticipant {
 	deaths: number;
 	assists: number;
 	placement?: number;
+	/** Puesto del dúo en Arena (1 a 8). Respaldo por si `placement` no viene. */
+	subteamPlacement?: number;
 	summoner1Id?: number;
 	summoner2Id?: number;
 	totalMinionsKilled?: number;

@@ -6,6 +6,7 @@ import { riotClient } from '../riot/client.js';
 import type { RiotRequestPriority } from '../riot/request-queue.js';
 import { ELO_TIERS, QUEUES, REGIONS } from '../constants.js';
 import { isRegion, normalizeEloTier } from '../types/index.js';
+import { observePlayer } from '../notifications/service.js';
 import { logEloSync, logRoleChange, logCronTick, logError } from '../logging/index.js';
 import { aggregateChampions, detectOtp, SR_QUEUE_IDS } from '../profile/stats.js';
 
@@ -38,7 +39,7 @@ export interface AutomationResult {
 	eloFailed: boolean;
 }
 
-type EloLookup = { ok: true; tier: string; riotTier: string; lp: number | undefined } | { ok: false; error: unknown };
+type EloLookup = { ok: true; tier: string; riotTier: string; division: string | null; lp: number | undefined } | { ok: false; error: unknown };
 
 /** Rango de Solo/Duo de una cuenta, ya normalizado a la key de ELO_TIERS. Una sola consulta por cuenta, sin importar cuántos servidores haya. */
 async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriority): Promise<EloLookup> {
@@ -48,7 +49,7 @@ async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriorit
 		const solo = entries.find((entry) => entry.queueType === QUEUES.SOLO);
 		// normalizeEloTier devuelve la key de ELO_TIERS (Title Case), que es la misma que guarda GuildRole.
 		const tier = solo ? (normalizeEloTier(solo.tier) ?? 'Unranked') : 'Unranked';
-		return { ok: true, tier, riotTier: solo?.tier ?? 'none', lp: solo?.leaguePoints };
+		return { ok: true, tier, riotTier: solo?.tier ?? 'none', division: solo?.rank ?? null, lp: solo?.leaguePoints };
 	} catch (error) {
 		return { ok: false, error };
 	}
@@ -126,6 +127,11 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	// El rango se consulta una sola vez por cuenta y solo si hace falta (hay al menos un servidor donde está la persona).
 	let eloLookup: Promise<EloLookup> | null = null;
 	const getElo = (): Promise<EloLookup> => (eloLookup ??= lookupSoloTier(account, priority));
+	// TypeScript no ve las asignaciones hechas dentro de getElo: se lee por función para que no lo dé por `null`.
+	const requestedElo = (): Promise<EloLookup> | null => eloLookup;
+
+	// Servidores donde está la persona: ahí se publican los avisos (rachas, subidas de elo, peaks).
+	const presentGuilds: Guild[] = [];
 
 	for (const guildRecord of guildRecords) {
 		// Prisma Guild is a database record.
@@ -137,6 +143,8 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 		const member = await safeFetchMember(guild, account.discordId);
 
 		if (!member) continue;
+
+		presentGuilds.push(guild);
 
 		const override = await container.prisma.otpOverride.findFirst({
 			where: {
@@ -229,6 +237,17 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 		await award(guildRecord.id, account.discordId, 'SOLOQ_ABUSER', soloCount >= 50);
 
 		result.distinctions += await syncActiveDistinctionRole(guild, member, account.discordId);
+	}
+
+	// Avisos al canal de notificaciones. Una sola vez por cuenta (no por servidor) y solo en las revisiones completas:
+	// el estado que se compara es global, así que una revisión de un solo servidor se comería avisos de los demás.
+	const eloRequest = requestedElo();
+	if (!options.guildId && eloRequest && presentGuilds.length > 0) {
+		const elo = await eloRequest;
+		if (elo.ok) {
+			const rank = elo.riotTier === 'none' ? null : { tier: elo.riotTier, division: elo.division, lp: elo.lp ?? 0 };
+			await observePlayer(account, rank, presentGuilds).catch((error: unknown) => logger.warn(`No pude revisar los avisos de ${account.gameName}#${account.tagLine}.`, error));
+		}
 	}
 
 	return result;

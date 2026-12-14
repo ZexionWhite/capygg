@@ -18,6 +18,24 @@ model Guild {
   autoReplyEnabled Boolean  @default(false)
   /// Si el autoreply puede aislar (timeout) a quien insulta de verdad al bot. Solo tiene efecto con autoReplyEnabled.
   autoReplyTimeouts Boolean @default(false)
+  /// Canal donde el bot avisa rachas, subidas y bajadas de elo, peaks e hitos. Si es null no se avisa.
+  notificationsChannelId String?
+}
+
+/// Lo último que el bot vio de cada cuenta, para avisar solo cuando algo cambia (rango, peak, hitos de LP, rachas).
+model PlayerNotificationState {
+  puuid       String   @id
+  /// Posición en la escala de rangos (Iron IV = 0 ... Challenger = 30). Null si no tiene rango.
+  rankOrdinal Int?
+  /// Mejor posición vista desde que se sigue la cuenta.
+  peakOrdinal Int?
+  lp          Int      @default(0)
+  /// Último hito de LP avisado en el tier alto actual.
+  lpMilestone Int      @default(0)
+  /// Último escalón de racha de victorias / derrotas ya avisado.
+  winStreak   Int      @default(0)
+  lossStreak  Int      @default(0)
+  updatedAt   DateTime @updatedAt
 }
 
 /// Preferencias de avisos del bot. Son por persona (no por servidor) y vienen activadas por defecto.
