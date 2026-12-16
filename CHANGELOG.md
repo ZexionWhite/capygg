@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.0](https://github.com/ZexionWhite/capygg/compare/v1.7.0...v1.8.0) (2026-12-16)
+
+### Features
+
+* add commands for manual season management and player rank updates ([526f608](https://github.com/ZexionWhite/capygg/commit/526f60803edcf69987f5b9014b182512ab4647b3))
+
 ## [1.7.0](https://github.com/ZexionWhite/capygg/compare/v1.6.0...v1.7.0) (2026-12-14)
 
 ### Features
