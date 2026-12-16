@@ -7,7 +7,12 @@ import { riotClient } from '../riot/client.js';
 import { syncAccountMatches } from '../riot/data-sync.js';
 import type { Region } from '../types/index.js';
 import type { RiotLeagueEntry } from '../types/riot.js';
-import { MATCH_ROWS, type ProfileMatchRow, type ProfileRank, type ProfileRenderData } from './render.js';
+import { getCurrentSeason } from '../seasons/state.js';
+import { UNRANKED as SEASON_UNRANKED } from '../seasons/labels.js';
+import { MATCH_ROWS, type ProfileMatchRow, type ProfilePastSeason, type ProfileRank, type ProfileRenderData } from './render.js';
+
+/** Cuántas seasons pasadas se piden como máximo (después se achican según el espacio). */
+const MAX_PAST_SEASONS = 8;
 import {
 	aggregateChampions,
 	calculateStreak,
@@ -135,6 +140,8 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 	const activeDistinctions = awards.map((award) => award.key);
 	if (isOtp) activeDistinctions.unshift('OTP');
 
+	const pastSeasons = await loadPastSeasons(puuid);
+
 	return {
 		displayName: cleanDisplayName(displayName, account.gameName),
 		gameName: account.gameName,
@@ -153,6 +160,7 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 		streak: calculateStreak(results),
 		recent: recentRecord(results, 10),
 		matches,
+		pastSeasons,
 		championPool: champions.slice(0, 4).map((champion) => ({
 			championName: champion.championName,
 			games: champion.games,
@@ -259,5 +267,23 @@ async function syncRecentMatches(account: RiotAccount, region: Region): Promise<
 		if (stored > 0 || errors > 0) log.debug(`Partidas de ${account.gameName}#${account.tagLine}: ${stored} nuevas, ${errors} con error.`);
 	} catch (error) {
 		log.warn(`No pude sincronizar las partidas de ${account.gameName}#${account.tagLine}: ${String(error)}`);
+	}
+}
+
+/** Seasons ya cerradas con rango (las sin rango se guardan pero no se muestran), de la más vieja a la más nueva. */
+async function loadPastSeasons(puuid: string): Promise<ProfilePastSeason[]> {
+	try {
+		const current = await getCurrentSeason();
+		const finals = await container.prisma.seasonFinal.findMany({
+			where: { puuid, queue: QUEUES.SOLO, season: { lt: current }, tier: { not: SEASON_UNRANKED } },
+			orderBy: { season: 'desc' },
+			take: MAX_PAST_SEASONS,
+			select: { season: true, tier: true, division: true }
+		});
+		return finals.reverse();
+	} catch (error) {
+		// Un fallo acá (por ejemplo, la migración todavía sin aplicar) no debe romper el perfil.
+		container.logger.warn('No pude cargar las seasons pasadas del perfil.', error);
+		return [];
 	}
 }

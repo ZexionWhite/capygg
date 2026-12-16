@@ -7,6 +7,11 @@ import type { RiotRequestPriority } from '../riot/request-queue.js';
 import { ELO_TIERS, QUEUES, REGIONS } from '../constants.js';
 import { isRegion, normalizeEloTier } from '../types/index.js';
 import { observePlayer } from '../notifications/service.js';
+import { formerRoleKey } from '../roles.js';
+import { recordRankHistory, type RankObservation } from '../seasons/history.js';
+import { syncSeason } from '../seasons/finalize.js';
+import { getCurrentSeason } from '../seasons/state.js';
+import { UNRANKED } from '../seasons/labels.js';
 import { logEloSync, logRoleChange, logCronTick, logError } from '../logging/index.js';
 import { aggregateChampions, detectOtp, SR_QUEUE_IDS } from '../profile/stats.js';
 
@@ -39,7 +44,7 @@ export interface AutomationResult {
 	eloFailed: boolean;
 }
 
-type EloLookup = { ok: true; tier: string; riotTier: string; division: string | null; lp: number | undefined } | { ok: false; error: unknown };
+type EloLookup = { ok: true; tier: string; riotTier: string; division: string | null; lp: number | undefined; wins: number; losses: number } | { ok: false; error: unknown };
 
 /** Rango de Solo/Duo de una cuenta, ya normalizado a la key de ELO_TIERS. Una sola consulta por cuenta, sin importar cuántos servidores haya. */
 async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriority): Promise<EloLookup> {
@@ -49,7 +54,7 @@ async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriorit
 		const solo = entries.find((entry) => entry.queueType === QUEUES.SOLO);
 		// normalizeEloTier devuelve la key de ELO_TIERS (Title Case), que es la misma que guarda GuildRole.
 		const tier = solo ? (normalizeEloTier(solo.tier) ?? 'Unranked') : 'Unranked';
-		return { ok: true, tier, riotTier: solo?.tier ?? 'none', division: solo?.rank ?? null, lp: solo?.leaguePoints };
+		return { ok: true, tier, riotTier: solo?.tier ?? 'none', division: solo?.rank ?? null, lp: solo?.leaguePoints, wins: solo?.wins ?? 0, losses: solo?.losses ?? 0 };
 	} catch (error) {
 		return { ok: false, error };
 	}
@@ -133,6 +138,9 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	// Servidores donde está la persona: ahí se publican los avisos (rachas, subidas de elo, peaks).
 	const presentGuilds: Guild[] = [];
 
+	// Rango final de la season anterior (si lo hay): define el rol "Former".
+	const formerTier = await formerTierOf(puuid);
+
 	for (const guildRecord of guildRecords) {
 		// Prisma Guild is a database record.
 		// Fetch the actual Discord.js Guild before managing roles or members.
@@ -182,6 +190,12 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 					triggeredBy: 'AUTO'
 				});
 			}
+		}
+
+		// Rol "Former <tier>": el rango final de la season anterior. Se saca el que no corresponde y se da el que sí.
+		for (const tier of Object.keys(ELO_TIERS)) {
+			if (tier === 'Unranked') continue;
+			await syncRole(guild, member, formerRoleKey(tier), tier === formerTier);
 		}
 
 		// OTP remains an independent Discord role, not a distinction.
@@ -242,6 +256,17 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	// Avisos al canal de notificaciones. Una sola vez por cuenta (no por servidor) y solo en las revisiones completas:
 	// el estado que se compara es global, así que una revisión de un solo servidor se comería avisos de los demás.
 	const eloRequest = requestedElo();
+
+	// Foto del rango (solo si cambió algo): de ahí sale el rango final de cada season. Es global, no depende del servidor.
+	if (eloRequest) {
+		const elo = await eloRequest;
+		if (elo.ok) {
+			const observed: RankObservation | null =
+				elo.riotTier === 'none' ? null : { tier: elo.riotTier, division: elo.division ?? '', lp: elo.lp ?? 0, wins: elo.wins, losses: elo.losses };
+			await recordRankHistory(puuid, observed).catch((error: unknown) => logger.warn(`No pude guardar el historial de rango de ${account.gameName}#${account.tagLine}.`, error));
+		}
+	}
+
 	if (!options.guildId && eloRequest && presentGuilds.length > 0) {
 		const elo = await eloRequest;
 		if (elo.ok) {
@@ -251,6 +276,19 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	}
 
 	return result;
+}
+
+/** Tier (clave de ELO_TIERS, ej. `Gold`) del rango final de la season anterior, o `null` si no hay o fue sin rango. */
+async function formerTierOf(puuid: string): Promise<string | null> {
+	try {
+		const season = (await getCurrentSeason()) - 1;
+		const final = await container.prisma.seasonFinal.findUnique({ where: { puuid_season_queue: { puuid, season, queue: QUEUES.SOLO } } });
+		if (!final || final.tier === UNRANKED) return null;
+		return normalizeEloTier(final.tier);
+	} catch (error) {
+		logger.warn('No pude leer el rango final de la season anterior.', error);
+		return null;
+	}
 }
 
 function reportEloFailure(account: RiotAccount, guildId: string, error: unknown): void {
@@ -489,6 +527,16 @@ async function safeFetchMember(guild: Guild, discordId: string): Promise<GuildMe
  */
 export async function refreshAllPlayerAutomation(): Promise<string> {
 	const startedAt = Date.now();
+
+	// Primero se mira si cambió la season: si sí, se cierra con las fotos que ya hay y las de esta revisión salen con la season nueva.
+	let seasonNote = '';
+	try {
+		const season = await syncSeason();
+		if (season.flipped) seasonNote = ` · season ${season.from} -> ${season.to}`;
+	} catch (error) {
+		logger.warn('No pude revisar el cambio de season.', error);
+	}
+
 	const accounts = await container.prisma.riotAccount.findMany({
 		select: { puuid: true, gameName: true, tagLine: true }
 	});
@@ -514,7 +562,7 @@ export async function refreshAllPlayerAutomation(): Promise<string> {
 	}
 
 	const durationMs = Date.now() - startedAt;
-	const summary = `${accounts.length - failed}/${accounts.length} accounts evaluated · ${failed} errors · ${eloChanges} ELO · ${regionChanges} regions · ${otpChanges} OTP · ${laneChanges} lanes · ${distinctionChanges} distinctions`;
+	const summary = `${accounts.length - failed}/${accounts.length} accounts evaluated${seasonNote} · ${failed} errors · ${eloChanges} ELO · ${regionChanges} regions · ${otpChanges} OTP · ${laneChanges} lanes · ${distinctionChanges} distinctions`;
 
 	logCronTick({
 		name: 'player-automation',

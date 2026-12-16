@@ -6,7 +6,7 @@ import { createLogger } from './logger.js';
 
 const logger = createLogger('roles');
 
-export type RoleKind = 'ELO' | 'REGION' | 'LANE' | 'QUEUE' | 'SPECIAL' | 'DISTINCTION';
+export type RoleKind = 'ELO' | 'REGION' | 'LANE' | 'QUEUE' | 'SPECIAL' | 'DISTINCTION' | 'FORMER';
 
 export interface RoleDefinition {
 	/** Identificador estable guardado en la base. Si se cambia, hay que registrar el cambio en LEGACY_ROLE_KEYS. */
@@ -46,7 +46,27 @@ export function roleDefinitions(): RoleDefinition[] {
 		{ key: 'DIST_SOLOQ_ABUSER', kind: 'DISTINCTION', name: 'SoloQ Abuser', color: null }
 	];
 
-	return [...elo, ...regions, ...lanes, ...queues, ...distinctions];
+	// Rango final de la season anterior: "Former Gold". Una persona tiene a lo sumo uno, y se reemplaza al cambiar de season.
+	const former = (Object.keys(ELO_TIERS) as EloTier[])
+		.filter((tier) => tier !== 'Unranked')
+		.map((tier): RoleDefinition => ({ key: formerRoleKey(tier), kind: 'FORMER', name: `Former ${tier}`, color: mutedColor(ELO_TIERS[tier].color) }));
+
+	return [...elo, ...regions, ...lanes, ...queues, ...distinctions, ...former];
+}
+
+/** Key del rol "Former" de un tier (`Gold` -> `FORMER_Gold`). */
+export function formerRoleKey(tier: string): string {
+	return `FORMER_${tier}`;
+}
+
+/** El color del tier apagado (mezclado con gris), para que los roles Former se lean como "del pasado". */
+function mutedColor(hex: string): number {
+	const base = resolveColor(hex as `#${string}`);
+	const mix = (channel: number, grey: number) => Math.round(channel * 0.55 + grey * 0.45);
+	const red = mix((base >> 16) & 0xff, 0x6b);
+	const green = mix((base >> 8) & 0xff, 0x72);
+	const blue = mix(base & 0xff, 0x80);
+	return (red << 16) | (green << 8) | blue;
 }
 
 /**
@@ -151,7 +171,7 @@ export interface ManagedRoleRemoval {
  */
 export async function removeManagedPlayerRoles(guild: Guild, member: GuildMember): Promise<ManagedRoleRemoval> {
 	const storedRoles = await container.prisma.guildRole.findMany({
-		where: { guildId: guild.id, kind: { in: ['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION'] } }
+		where: { guildId: guild.id, kind: { in: ['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION', 'FORMER'] } }
 	});
 	const result: ManagedRoleRemoval = { removed: 0, failed: [] };
 

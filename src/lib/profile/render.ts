@@ -1,4 +1,5 @@
 import { Resvg } from '@resvg/resvg-js';
+import { fullRankLabel, shortRankLabel } from '../seasons/labels.js';
 import { ELO_TIERS } from '../constants.js';
 import { championDisplayNames, summonerSpellFiles } from '../ddragon.js';
 import { bundledFontFiles, dataDragonVersion, ddragonUrls, localImage, positionIconPath, rankEmblemPath, remoteImage, remoteImageAny } from './assets.js';
@@ -15,6 +16,13 @@ export interface ProfileRank {
 	lp: number;
 	wins: number;
 	losses: number;
+}
+
+/** Rango final de una season ya cerrada (se muestra como pill arriba del perfil). */
+export interface ProfilePastSeason {
+	season: number;
+	tier: string;
+	division: string;
 }
 
 export interface ProfileMatchPlayer {
@@ -77,6 +85,8 @@ export interface ProfileRenderData {
 	recent: { wins: number; losses: number };
 	matches: ProfileMatchRow[];
 	championPool: ProfileChampionStat[];
+	/** Seasons cerradas con rango, de la más vieja a la más nueva. */
+	pastSeasons?: ProfilePastSeason[];
 	now?: Date;
 }
 
@@ -349,6 +359,68 @@ function card(y: number, h: number, extra = ''): string {
 	return `<rect x="${CARD_X}" y="${y}" width="${CARD_W}" height="${h}" rx="16" fill="${C.card}"/>${extra}<rect x="${CARD_X + 0.5}" y="${y + 0.5}" width="${CARD_W - 1}" height="${h - 1}" rx="15.5" fill="none" stroke="${C.cardBorder}"/>`;
 }
 
+/** Hasta esta cantidad de seasons se muestra una pill por cada una; con más se juntan en una sola. */
+const MAX_FULL_SEASON_PILLS = 3;
+
+/**
+ * Pills con el rango final de las seasons pasadas, arriba a la derecha y a la altura de "LEAGUE PROFILE / REGION".
+ * Con pocas seasons va una pill por cada una, con el color de su rango ("S16 Gold II"); con más se juntan en una sola pill
+ * más corta ("S13 G3 S14 G2 S15 P1 S16 G2") con el rango de cada season en su color. Si ni así entran, se descartan las más viejas.
+ */
+export function seasonPills(seasons: readonly ProfilePastSeason[], leftLimit: number, right = 1148): string {
+	if (seasons.length === 0) return '';
+
+	const size = 12.5;
+	const y = 30;
+	const height = 24;
+	const pad = 11;
+	const gap = 8;
+	const available = right - leftLimit;
+
+	const entries = seasons.map((entry) => {
+		const rank: ProfileRank = { tier: entry.tier, division: entry.division, lp: 0, wins: 0, losses: 0 };
+		return { season: `S${entry.season}`, full: fullRankLabel(entry), short: shortRankLabel(entry), color: tierColor(rank) };
+	});
+	const width = (content: string, spacing = 0) => textWidth(content, size, 'inter', spacing);
+	const baseline = y + height / 2 + size * 0.35;
+	const out: string[] = [];
+
+	// Una pill por season
+	const fullWidths = entries.map((entry) => pad * 2 + width(entry.season) + 6 + width(entry.full));
+	const fullTotal = fullWidths.reduce((sum, value) => sum + value, 0) + gap * (entries.length - 1);
+
+	if (entries.length <= MAX_FULL_SEASON_PILLS && fullTotal <= available) {
+		let x = right - fullTotal;
+		entries.forEach((entry, index) => {
+			const pillWidth = fullWidths[index]!;
+			out.push(`<rect x="${x + 0.5}" y="${y + 0.5}" width="${pillWidth - 1}" height="${height - 1}" rx="${(height - 1) / 2}" fill="${entry.color}" fill-opacity="0.14" stroke="${entry.color}" stroke-opacity="0.5"/>`);
+			out.push(text(x + pad, baseline, entry.season, { size, weight: 700, fill: '#bcc2da' }));
+			out.push(text(x + pad + width(entry.season) + 6, baseline, entry.full, { size, weight: 600, fill: entry.color }));
+			x += pillWidth + gap;
+		});
+		return out.join('');
+	}
+
+	// Una sola pill, con el rango de cada season en su color
+	const segmentGap = 11;
+	const inner = 4;
+	const segmentWidth = (entry: (typeof entries)[number]) => width(entry.season) + inner + width(entry.short);
+	let shown = entries;
+	const totalFor = (list: typeof entries) => pad * 2 + list.reduce((sum, entry) => sum + segmentWidth(entry), 0) + segmentGap * (list.length - 1);
+	while (shown.length > 1 && totalFor(shown) > available) shown = shown.slice(1);
+
+	const pillWidth = totalFor(shown);
+	let x = right - pillWidth;
+	out.push(pillShape(x, y, pillWidth, height, '#0e1018', '#262a3b'));
+	x += pad;
+	for (const entry of shown) {
+		out.push(text(x, baseline, entry.season, { size, weight: 700, fill: '#737a96' }));
+		out.push(text(x + width(entry.season) + inner, baseline, entry.short, { size, weight: 700, fill: entry.color }));
+		x += segmentWidth(entry) + segmentGap;
+	}
+	return out.join('');
+}
+
 function headerCard(ctx: Ctx, data: ProfileRenderData): string {
 	const top = 15;
 	const height = 557;
@@ -384,7 +456,9 @@ function headerCard(ctx: Ctx, data: ProfileRenderData): string {
 	out.push('</g>');
 	out.push(`<rect x="${CARD_X + 0.5}" y="${top + 0.5}" width="${CARD_W - 1}" height="${height - 1}" rx="15.5" fill="none" stroke="${C.cardBorder}"/>`);
 
-	out.push(text(47, 46, `LEAGUE PROFILE / ${data.region.toUpperCase()}`, { size: 14, weight: 500, fill: '#6c7189', spacing: 2.4 }));
+	const kicker = `LEAGUE PROFILE / ${data.region.toUpperCase()}`;
+	out.push(text(47, 46, kicker, { size: 14, weight: 500, fill: '#6c7189', spacing: 2.4 }));
+	out.push(seasonPills(data.pastSeasons ?? [], 47 + textWidth(kicker, 14, 'inter', 2.4) + 28));
 
 	// Ícono de invocador
 	out.push(image(iconHref, 54, 77, 190, 190, { radius: 4, fallbackFill: '#1a1d2b', fallbackLetter: data.gameName.charAt(0).toUpperCase() }));

@@ -1,0 +1,35 @@
+import { container } from '@sapphire/framework';
+import { QUEUES } from '../constants.js';
+import { latestPatch } from './patch.js';
+import { UNRANKED } from './labels.js';
+import { getCurrentSeason } from './state.js';
+
+/** Rango Solo/Duo tal como lo informa Riot. */
+export interface RankObservation {
+	tier: string;
+	division: string;
+	lp: number;
+	wins: number;
+	losses: number;
+}
+
+/**
+ * Guarda una foto del rango Solo/Duo de la cuenta, pero solo si cambió algo respecto de la última (tier, división, LP,
+ * victorias o derrotas). Sin rango se guarda como `UNRANKED`. Devuelve `true` si agregó una fila.
+ *
+ * Cada foto lleva la season y el parche del momento: el cierre de season se basa en la última foto de la season vieja.
+ */
+export async function recordRankHistory(puuid: string, observed: RankObservation | null): Promise<boolean> {
+	const { prisma } = container;
+	const queue = QUEUES.SOLO;
+	const next = observed ?? { tier: UNRANKED, division: '', lp: 0, wins: 0, losses: 0 };
+
+	const last = await prisma.rankHistory.findFirst({ where: { puuid, queue }, orderBy: { capturedAt: 'desc' } });
+	if (last && last.tier === next.tier && last.division === next.division && last.lp === next.lp && last.wins === next.wins && last.losses === next.losses) {
+		return false;
+	}
+
+	const [season, patch] = await Promise.all([getCurrentSeason(), latestPatch()]);
+	await prisma.rankHistory.create({ data: { puuid, queue, season, patch: patch ?? '', ...next } });
+	return true;
+}

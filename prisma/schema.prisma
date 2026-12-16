@@ -349,3 +349,47 @@ model ChallengeProgress {
   @@unique([challengeId, discordId])
   @@index([completedAt])
 }
+
+/// Foto del rango Solo/Duo de una cuenta cada vez que cambia algo. De acá salen el rango final de cada season y, más adelante, las métricas de LP.
+model RankHistory {
+  id         Int      @id @default(autoincrement())
+  puuid      String
+  queue      String
+  /// Season en la que se tomó la foto: el número mayor del parche de Data Dragon (16 = 2026).
+  season     Int
+  patch      String
+  /// `UNRANKED` si no tenía rango.
+  tier       String
+  division   String
+  lp         Int
+  wins       Int
+  losses     Int
+  capturedAt DateTime @default(now())
+
+  @@index([puuid, queue, capturedAt])
+  @@index([season, queue])
+}
+
+/// Rango final de una cuenta en una season ya cerrada. `UNRANKED` se guarda pero no se muestra.
+model SeasonFinal {
+  puuid       String
+  season      Int
+  queue       String
+  tier        String
+  division    String
+  lp          Int
+  /// `auto` (cierre automático al cambiar de season) o `manual` (cargado con /force-past-season; el cierre automático no lo pisa).
+  source      String
+  finalizedAt DateTime @default(now())
+
+  @@id([puuid, season, queue])
+}
+
+/// Season actual del bot (una sola fila, id 1). Cambia cuando el número mayor del parche sube.
+model SeasonState {
+  id        Int      @id
+  current   Int
+  patch     String
+  changedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
