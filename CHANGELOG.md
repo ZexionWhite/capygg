@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.9.0](https://github.com/ZexionWhite/capygg/compare/v1.8.0...v1.9.0) (2026-12-17)
+
+### Features
+
+* Implement AI response sanitization and web search functionality ([487a94e](https://github.com/ZexionWhite/capygg/commit/487a94e862fba4cb80f0d5b40e50b3a4c5f5109b))
+
 ## [1.8.0](https://github.com/ZexionWhite/capygg/compare/v1.7.0...v1.8.0) (2026-12-16)
 
 ### Features
