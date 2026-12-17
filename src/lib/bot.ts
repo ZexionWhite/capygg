@@ -1,5 +1,5 @@
 import { container, LogLevel, SapphireClient } from '@sapphire/framework';
-import { GatewayIntentBits } from 'discord.js';
+import { GatewayIntentBits, Partials } from 'discord.js';
 import { prisma } from './prisma.js';
 import { instrumentLogger, telemetry } from './telemetry.js';
 import { stopCronJobs } from './scheduler.js';
@@ -32,9 +32,12 @@ function createClient(silentLogs: boolean): SapphireClient {
 			GatewayIntentBits.DirectMessages,
 			GatewayIntentBits.GuildMessages,
 			GatewayIntentBits.GuildMembers,
+			GatewayIntentBits.GuildMessageReactions,
 			GatewayIntentBits.Guilds,
 			GatewayIntentBits.MessageContent
 		],
+		// Para que las reacciones a mensajes viejos (anteriores al último reinicio) también lleguen.
+		partials: [Partials.Message, Partials.Reaction],
 		loadMessageCommandListeners: true
 	});
 

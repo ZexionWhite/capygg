@@ -17,8 +17,12 @@ import { decide, type Addressing } from '../lib/autoreply/engine.js';
 import { pickMedia, type MediaPick } from '../lib/autoreply/media.js';
 import { BOT_NAME } from '../lib/autoreply/rules.js';
 import { normalize } from '../lib/autoreply/normalize.js';
-import { ensureAutoReplyLoaded, isAutoReplyEnabled, isAutoReplyTimeoutsEnabled } from '../lib/autoreply/state.js';
+import { ensureAutoReplyLoaded, isAiEnabled, isAutoReplyEnabled, isAutoReplyTimeoutsEnabled } from '../lib/autoreply/state.js';
 import { INSULT_TIMEOUT } from '../lib/autoreply/timeouts.js';
+import { aiHealth } from '../lib/ai/client.js';
+import { AI, aiConfigured } from '../lib/ai/config.js';
+import { recordAiMessage } from '../lib/ai/memory.js';
+import { generateAiReply, type AiReply } from '../lib/ai/service.js';
 import { createLogger } from '../lib/logger.js';
 import { cleanDisplayName } from '../lib/profile/stats.js';
 
@@ -30,6 +34,8 @@ const ambientCooldown = new CooldownMap();
 const userCooldown = new CooldownMap();
 const guildHourly = new HourlyCounter(AUTOREPLY.guildHourlyCap);
 const timeoutHourly = new HourlyCounter(INSULT_TIMEOUT.guildHourlyCap);
+const aiUserCooldown = new CooldownMap();
+const aiHourly = new HourlyCounter(AI.guildHourlyCap);
 
 /** Contador por canal: permite respuestas encadenadas sin liberar el canal antes de tiempo. */
 const typing = new Map<string, number>();
@@ -174,7 +180,20 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			canTimeout: timeoutTarget !== null
 		});
 
-		if (!decision) return;
+		// IA: si el servidor la activó, contesta ella cuando lo mencionan. Las reglas siguen decidiendo los timeouts y quedan de respaldo.
+		const aiMessage = message.inGuild() ? message : null;
+		const useAi =
+			aiMessage !== null &&
+			addressing !== null &&
+			!decision?.timeoutMinutes &&
+			(addressing === 'mention' || decision !== null) &&
+			isAiEnabled(guildId) &&
+			aiConfigured() &&
+			aiHealth().available &&
+			!aiUserCooldown.isActive(message.author.id, now) &&
+			!aiHourly.isFull(guildId, now);
+
+		if (!decision && !useAi) return;
 
 		const me = guild.members.me;
 		const channel = getSendableChannel(message);
@@ -198,11 +217,40 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			guildHourly.add(guildId, now);
 		}
 
-		if (decision.kind === 'ambient') {
+		if (decision?.kind === 'ambient') {
 			ambientCooldown.start(channelId, AUTOREPLY.ambientChannelCooldownMs, now);
 		}
 
-		if (decision.timeoutMinutes) timeoutHourly.add(guildId, now);
+		if (decision?.timeoutMinutes) timeoutHourly.add(guildId, now);
+
+		if (useAi && aiMessage) {
+			aiUserCooldown.start(message.author.id, AI.userCooldownMs, now);
+			aiHourly.add(guildId, now);
+
+			// Mientras la IA piensa se muestra "escribiendo..." (Discord lo apaga a los ~10 s, así que se renueva).
+			beginTyping(channelId);
+			const keepTyping = setInterval(() => void channel.sendTyping().catch(() => null), 8_000);
+			let reply: AiReply | null = null;
+
+			try {
+				await channel.sendTyping().catch(() => null);
+				const asked = content.replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim() || '(te mencionó sin decir nada más)';
+				reply = await generateAiReply({ message: aiMessage, content: asked });
+			} finally {
+				clearInterval(keepTyping);
+				endTyping(channelId);
+			}
+
+			if (reply) {
+				await this.sendAiReply(aiMessage, reply);
+				return;
+			}
+
+			// La IA no pudo (límite, error, filtros): se sigue con la respuesta por reglas, si había.
+			if (!decision) return;
+		}
+
+		if (!decision) return;
 
 		// De vez en cuando, en lugar de un comentario suelto, CapyGG arma una mini-secuencia de bait.
 		if (
@@ -286,6 +334,39 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 		} finally {
 			endTyping(channelId);
 		}
+	}
+
+	/** Publica la respuesta de la IA, con su meme o emote si el modelo pidió uno y hay permisos para mostrarlo. */
+	private async sendAiReply(message: Message<true>, reply: AiReply): Promise<void> {
+		const me = message.guild.members.me;
+		if (!me) return;
+
+		const permissions = me.permissionsIn(message.channel);
+		let media = reply.media;
+		if (media?.type === 'file' && !permissions.has(PermissionFlagsBits.AttachFiles)) media = null;
+		if (media?.type === 'url' && !permissions.has(PermissionFlagsBits.EmbedLinks)) media = null;
+
+		const text = reply.text || null;
+		if (!text && !media) return;
+
+		const body = media?.type === 'url'
+			? {
+				components: [
+					...(text ? [new TextDisplayBuilder().setContent(text)] : []),
+					new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(media.url))
+				],
+				flags: MessageFlags.IsComponentsV2 as const
+			}
+			: {
+				content: text ?? undefined,
+				files: media?.type === 'file' ? [new AttachmentBuilder(media.path, { name: media.name })] : undefined
+			};
+
+		const sent = await message.reply({ ...body, allowedMentions: { parse: [], repliedUser: false }, failIfNotExists: false });
+
+		// Se guarda lo que dijo el bot (nunca lo de los usuarios) para aprender de las reacciones que reciba.
+		if (reply.text) await recordAiMessage(sent.id, message.guild.id, reply.text).catch((error: unknown) => log.warn('No pude guardar el mensaje de la IA.', error));
+		log.debug(`Respondí con IA en #${message.channelId} (${reply.meta.ms} ms${reply.meta.toolsUsed.length ? `, ${reply.meta.toolsUsed.join('+')}` : ''}).`);
 	}
 
 	/** Aísla a la persona unos minutos. Devuelve `false` si Discord no lo permitió. */

@@ -20,6 +20,8 @@ model Guild {
   autoReplyTimeouts Boolean @default(false)
   /// Canal donde el bot avisa rachas, subidas y bajadas de elo, peaks e hitos. Si es null no se avisa.
   notificationsChannelId String?
+  /// Si, además de las respuestas por reglas, contesta una IA cuando lo mencionan (necesita autoReplyEnabled).
+  aiEnabled Boolean @default(false)
 }
 
 /// Lo último que el bot vio de cada cuenta, para avisar solo cuando algo cambia (rango, peak, hitos de LP, rachas).
@@ -391,5 +393,40 @@ model SeasonState {
   current   Int
   patch     String
   changedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Personas que pidieron que sus mensajes no se usen como contexto de la IA (la IA igual puede contestarles con las respuestas por reglas).
+model AiOptOut {
+  discordId String   @id
+  createdAt DateTime @default(now())
+}
+
+/// Notas que un admin le enseña a la IA sobre el servidor (inside jokes, apodos, reglas de humor).
+model AiNote {
+  id        Int      @id @default(autoincrement())
+  guildId   String
+  text      String
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@index([guildId])
+}
+
+/// Mensajes de la IA y cómo cayeron (reacciones): de ahí aprende qué chistes funcionan en cada servidor.
+model AiFeedback {
+  messageId String   @id
+  guildId   String
+  text      String
+  score     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([guildId, createdAt])
+}
+
+/// Contadores de uso (búsquedas web por día y por mes) para no pasarse de los planes gratis.
+model AiUsage {
+  key       String   @id
+  count     Int      @default(0)
   updatedAt DateTime @updatedAt
 }

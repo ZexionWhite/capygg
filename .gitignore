@@ -13,15 +13,12 @@ node_modules/
 
 dist/
 
-# Ignore the config file (contains sensitive information such as tokens)
-config.ts
+# Ignore a root-level local config file (may contain sensitive information).
+/config.ts
 
 # Ignore heapsnapshot and log files
 *.heapsnapshot
 *.log
-
-# Ignore npm lockfiles file
-package-lock.json
 
 # Environment variables
 /src/.env

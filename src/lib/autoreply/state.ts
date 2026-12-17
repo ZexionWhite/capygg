@@ -8,6 +8,8 @@ const log = createLogger('autoreply');
 const enabledGuilds = new Set<string>();
 /** Servidores donde, además, puede hacer timeout a quien lo insulta de verdad. */
 const timeoutGuilds = new Set<string>();
+/** Servidores donde, además, contesta la IA cuando lo mencionan. */
+const aiGuilds = new Set<string>();
 let loading: Promise<void> | null = null;
 /** Si la lectura falla (por ejemplo, falta aplicar una migración) no se reintenta en cada mensaje, sino cada tanto. */
 const RETRY_AFTER_MS = 60_000;
@@ -20,13 +22,14 @@ export function ensureAutoReplyLoaded(): Promise<void> {
 
 	loading = container.prisma.guild
 		.findMany({
-			where: { OR: [{ autoReplyEnabled: true }, { autoReplyTimeouts: true }] },
-			select: { id: true, autoReplyEnabled: true, autoReplyTimeouts: true }
+			where: { OR: [{ autoReplyEnabled: true }, { autoReplyTimeouts: true }, { aiEnabled: true }] },
+			select: { id: true, autoReplyEnabled: true, autoReplyTimeouts: true, aiEnabled: true }
 		})
-		.then((rows: Array<{ id: string; autoReplyEnabled: boolean; autoReplyTimeouts: boolean }>) => {
+		.then((rows: Array<{ id: string; autoReplyEnabled: boolean; autoReplyTimeouts: boolean; aiEnabled: boolean }>) => {
 			for (const row of rows) {
 				if (row.autoReplyEnabled) enabledGuilds.add(row.id);
 				if (row.autoReplyTimeouts) timeoutGuilds.add(row.id);
+				if (row.aiEnabled) aiGuilds.add(row.id);
 			}
 		})
 		.catch((error: unknown) => {
@@ -69,4 +72,19 @@ export async function setAutoReplyTimeoutsEnabled(guildId: string, enabled: bool
 
 	if (enabled) timeoutGuilds.add(guildId);
 	else timeoutGuilds.delete(guildId);
+}
+
+export function isAiEnabled(guildId: string): boolean {
+	return aiGuilds.has(guildId);
+}
+
+export async function setAiEnabled(guildId: string, enabled: boolean): Promise<void> {
+	await container.prisma.guild.upsert({
+		where: { id: guildId },
+		create: { id: guildId, aiEnabled: enabled },
+		update: { aiEnabled: enabled }
+	});
+
+	if (enabled) aiGuilds.add(guildId);
+	else aiGuilds.delete(guildId);
 }

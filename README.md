@@ -1,26 +1,40 @@
 # CapyGG
 
-This is a basic setup of a Discord bot using the [sapphire framework][sapphire] written in TypeScript
+This is a Discord bot built with the [Sapphire framework][sapphire] and TypeScript.
 
-## How to use it?
+## Getting started
 
-### Prerequisite
+### Requirements
 
-```sh
-npm install
-```
+- Node.js 22.12 or newer
+- A Discord bot token and a Riot API key
 
-### Development
+### Run locally
 
-This example can be run with `tsc-watch` to watch the files and automatically restart your bot.
+1. Install the exact dependency versions from the lockfile:
 
-```sh
-npm run watch:start
-```
+   ```sh
+   npm ci
+   ```
 
-### Production
+2. Create your local environment file and add valid credentials:
 
-You can also run the bot with `npm dev`, this will first build your code and then run `node ./dist/index.js`. But this is not the recommended way to run a bot in production.
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Set `RIOT_API_KEY` and `DISCORD_TOKEN` in `.env`. Do not commit this file.
+
+3. Apply the database migrations and start the bot:
+
+   ```sh
+   npx prisma migrate deploy
+   npm run start:bot
+   ```
+
+The local SQLite database is created from the migrations; `dev.db` is intentionally
+not tracked. `npm run start:bot` generates the Prisma client and builds the project
+before starting it.
 
 ## License
 

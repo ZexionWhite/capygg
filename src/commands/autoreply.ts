@@ -2,7 +2,9 @@ import { ApplyOptions } from '@sapphire/decorators';
 import { Command } from '@sapphire/framework';
 import { ApplicationCommandOptionType, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { INSULT_TIMEOUT } from '../lib/autoreply/timeouts.js';
-import { setAutoReplyEnabled, setAutoReplyTimeoutsEnabled } from '../lib/autoreply/state.js';
+import { aiConfigured } from '../lib/ai/config.js';
+import { searchConfigured } from '../lib/ai/search.js';
+import { setAiEnabled, setAutoReplyEnabled, setAutoReplyTimeoutsEnabled } from '../lib/autoreply/state.js';
 import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
@@ -19,6 +21,16 @@ export class AutoReplyCommand extends Command {
 				{
 					name: 'estado',
 					description: 'Activar o desactivar las respuestas automáticas',
+					type: ApplicationCommandOptionType.String,
+					required: false,
+					choices: [
+						{ name: 'Activar', value: 'enable' },
+						{ name: 'Desactivar', value: 'disable' }
+					]
+				},
+				{
+					name: 'ia',
+					description: 'Que conteste una IA con personalidad cuando me mencionan (las reglas quedan de respaldo)',
 					type: ApplicationCommandOptionType.String,
 					required: false,
 					choices: [
@@ -48,14 +60,16 @@ export class AutoReplyCommand extends Command {
 
 		const estado = interaction.options.getString('estado');
 		const timeouts = interaction.options.getString('timeouts');
+		const ia = interaction.options.getString('ia');
 
-		if (!estado && !timeouts) {
-			return interaction.editReply(noticeMessage('info', 'Elegí qué cambiar: `estado` (respuestas automáticas) o `timeouts` (aislar a quien me insulte).'));
+		if (!estado && !timeouts && !ia) {
+			return interaction.editReply(noticeMessage('info', 'Elegí qué cambiar: `estado` (respuestas automáticas), `ia` (respuestas con IA) o `timeouts` (aislar a quien me insulte).'));
 		}
 
 		try {
 			if (estado) await setAutoReplyEnabled(guild.id, estado === 'enable');
 			if (timeouts) await setAutoReplyTimeoutsEnabled(guild.id, timeouts === 'enable');
+			if (ia) await setAiEnabled(guild.id, ia === 'enable');
 		} catch (error) {
 			this.container.logger.error(error);
 
@@ -92,7 +106,15 @@ export class AutoReplyCommand extends Command {
 
 		if (timeouts === 'disable') lines.push('Dejo de aislar gente: ahora solo contesto.');
 
-		const title = estado ? (estado === 'enable' ? 'Respuestas automáticas activadas' : 'Respuestas automáticas desactivadas') : 'Timeouts configurados';
+		if (ia === 'enable') {
+			lines.push('Cuando me mencionen o me respondan voy a contestar con IA, con mi personalidad de siempre. Si algo falla, contesto con las frases de siempre. Para apagarlo: `/autoreply ia:Desactivar`.');
+			if (!aiConfigured()) lines.push('⚠️ Todavía no hay clave del modelo (`NVIDIA_API_KEY` en el `.env`): hasta que esté, contesto solo con las frases de siempre.');
+			else if (!searchConfigured()) lines.push('-# Sin `TAVILY_API_KEY` no puedo buscar en internet; el resto funciona igual.');
+			lines.push('-# Solo contesta con IA si las respuestas automáticas están activadas. Ver notas, privacidad y estado con `/ia`.');
+		}
+		if (ia === 'disable') lines.push('La IA queda apagada: contesto solo con las frases de siempre.');
+
+		const title = estado ? (estado === 'enable' ? 'Respuestas automáticas activadas' : 'Respuestas automáticas desactivadas') : ia ? 'IA configurada' : 'Timeouts configurados';
 		return interaction.editReply(noticeMessage('success', lines.join('\n'), title));
 	}
 }
