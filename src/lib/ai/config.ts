@@ -36,7 +36,7 @@ export const AI = {
 	/** Cuánto se espera un lugar libre antes de rendirse y contestar con las reglas. */
 	maxQueueWaitMs: 6_000,
 	requestTimeoutMs: 40_000,
-	maxTokens: 450,
+	maxTokens: 800,
 	temperature: 0.9,
 	topP: 0.95,
 
@@ -50,7 +50,7 @@ export const AI = {
 	/** Contexto del canal que se le pasa a la IA. */
 	context: { messages: 8, maxAgeMs: 20 * 60_000, maxCharsPerMessage: 350 },
 	/** Largo máximo de lo que se publica (Discord tolera 2000; esto es un bot de frases, no de ensayos). */
-	replyMaxChars: 900,
+	replyMaxChars: 1200,
 	/** Cuánto se le muestra de lo que escribió la persona. */
 	userMessageMaxChars: 700,
 
