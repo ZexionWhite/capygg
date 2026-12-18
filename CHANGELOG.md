@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.1](https://github.com/ZexionWhite/capygg/compare/v1.9.0...v1.9.1) (2026-12-18)
+
+### Bug Fixes
+
+* add guidelines for natural responses and prohibit internal commentary ([6db41e8](https://github.com/ZexionWhite/capygg/commit/6db41e8443bf08adaf59cccfd24d37a96fecc970))
+* enhance persona guidelines for natural conversation style ([0b59132](https://github.com/ZexionWhite/capygg/commit/0b59132a29069399d02ae5c7cbaba78f80881014))
+* increase maxTokens and replyMaxChars for improved response handling ([d9feabc](https://github.com/ZexionWhite/capygg/commit/d9feabc85c591bab21a1bd20d406f70a1db40698))
+
 ## [1.9.0](https://github.com/ZexionWhite/capygg/compare/v1.8.0...v1.9.0) (2026-12-17)
 
 ### Features
