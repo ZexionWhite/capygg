@@ -1,8 +1,10 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { Command } from '@sapphire/framework';
-import { ApplicationCommandOptionType, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { aiHealth } from '../lib/ai/client.js';
+import { listMarkedChannels, setPrivateChannel } from '../lib/ai/channels.js';
 import { AI, aiConfigured } from '../lib/ai/config.js';
+import { addAlias, forgetPerson, listAliases, removeAlias } from '../lib/ai/identity.js';
 import { addNote, deleteNote, getNotes, isOptedOut, setOptOut } from '../lib/ai/memory.js';
 import { searchConfigured } from '../lib/ai/search.js';
 import { dayKey, monthKey, usageCount } from '../lib/ai/usage.js';
@@ -48,6 +50,36 @@ export class IaCommand extends Command {
 					type: ApplicationCommandOptionType.Subcommand,
 					options: [{ name: 'id', description: 'Número de la nota (se ve con /ia nota-ver)', type: ApplicationCommandOptionType.Integer, required: true, minValue: 1 }]
 				},
+				{ name: 'olvidarme', description: 'Borra todo lo que el bot recuerda de vos (datos que dijiste, momentos, relación y apodos)', type: ApplicationCommandOptionType.Subcommand },
+				{
+					name: 'canal-privado',
+					description: 'Admins: marcá un canal como privado (staff): lo que pasa ahí el bot no lo usa ni lo comenta afuera',
+					type: ApplicationCommandOptionType.Subcommand,
+					options: [
+						{ name: 'canal', description: 'El canal', type: ApplicationCommandOptionType.Channel, required: true, channelTypes: [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum] },
+						{ name: 'privado', description: 'true para marcarlo (por defecto), false para desmarcarlo', type: ApplicationCommandOptionType.Boolean, required: false }
+					]
+				},
+				{ name: 'canales', description: 'Admins: ver qué canales están marcados como privados', type: ApplicationCommandOptionType.Subcommand },
+				{
+					name: 'alias-agregar',
+					description: 'Admins: cómo le dicen a alguien ("Vic", "el Vico") para que el bot lo reconozca',
+					type: ApplicationCommandOptionType.Subcommand,
+					options: [
+						{ name: 'usuario', description: 'La persona', type: ApplicationCommandOptionType.User, required: true },
+						{ name: 'alias', description: 'El apodo (2 a 24 letras)', type: ApplicationCommandOptionType.String, required: true, maxLength: 24 }
+					]
+				},
+				{ name: 'alias-ver', description: 'Admins: ver los apodos registrados', type: ApplicationCommandOptionType.Subcommand, options: [{ name: 'usuario', description: 'Solo de esta persona', type: ApplicationCommandOptionType.User, required: false }] },
+				{
+					name: 'alias-borrar',
+					description: 'Admins: borrar un apodo',
+					type: ApplicationCommandOptionType.Subcommand,
+					options: [
+						{ name: 'usuario', description: 'La persona', type: ApplicationCommandOptionType.User, required: true },
+						{ name: 'alias', description: 'El apodo a borrar', type: ApplicationCommandOptionType.String, required: true }
+					]
+				},
 				{ name: 'estado', description: 'Admins: estado de la IA y del uso del plan gratis', type: ApplicationCommandOptionType.Subcommand }
 			]
 		});
@@ -76,9 +108,56 @@ export class IaCommand extends Command {
 				);
 			}
 
+			if (subcommand === 'olvidarme') {
+				await forgetPerson(interaction.user.id);
+				return interaction.editReply(
+					noticeMessage('success', 'Listo: borré todo lo que recordaba de vos (lo que dijiste de vos, los momentos, la relación y los apodos aprendidos). Si además no querés que use tus mensajes como contexto, usá `/ia privacidad`.', 'Olvidado')
+				);
+			}
+
 			// El resto es de administración.
 			if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
 				return interaction.editReply(noticeMessage('error', 'Eso es solo para administradores.'));
+			}
+
+			if (subcommand === 'canal-privado') {
+				const channel = interaction.options.getChannel('canal', true);
+				const value = interaction.options.getBoolean('privado') ?? true;
+				await setPrivateChannel(guild.id, channel.id, interaction.user.id, value);
+				return interaction.editReply(
+					noticeMessage(
+						'success',
+						value
+							? `<#${channel.id}> quedó como canal privado. Lo que pase ahí lo uso solo ahí: no lo recuerdo ni lo comento en otros canales.`
+							: `<#${channel.id}> ya no está marcado como privado. Ojo: si \`@everyone\` no lo puede ver en Discord, igual lo trato como privado.`,
+						value ? 'Canal privado' : 'Canal desmarcado'
+					)
+				);
+			}
+
+			if (subcommand === 'canales') {
+				const marked = await listMarkedChannels(guild.id);
+				const lines = [marked.length > 0 ? marked.map((id) => `- <#${id}>`).join('\n') : 'No marcaste ninguno a mano.', '-# Además, trato como privado cualquier canal que `@everyone` no pueda ver.'];
+				return interaction.editReply(noticeMessage('info', lines.join('\n'), 'Canales privados'));
+			}
+
+			if (subcommand === 'alias-agregar') {
+				const user = interaction.options.getUser('usuario', true);
+				const result = await addAlias(guild.id, user.id, interaction.options.getString('alias', true), 'manual');
+				return interaction.editReply(result.ok ? noticeMessage('success', `Listo: a ${user} le dicen "${result.alias}".`, 'Apodo agregado') : noticeMessage('error', 'Ese apodo no es válido (2 a 24 letras o números, sin menciones ni links).'));
+			}
+
+			if (subcommand === 'alias-ver') {
+				const user = interaction.options.getUser('usuario');
+				const rows = await listAliases(guild.id, user?.id);
+				if (rows.length === 0) return interaction.editReply(noticeMessage('info', 'No hay apodos registrados todavía.'));
+				return interaction.editReply(noticeMessage('info', rows.slice(0, 40).map((row) => `- <@${row.discordId}>: ${row.display} (${row.source === 'learned' ? 'lo pidió la persona' : 'agregado por un admin'})`).join('\n'), 'Apodos'));
+			}
+
+			if (subcommand === 'alias-borrar') {
+				const user = interaction.options.getUser('usuario', true);
+				const removed = await removeAlias(guild.id, user.id, interaction.options.getString('alias', true));
+				return interaction.editReply(noticeMessage(removed ? 'success' : 'info', removed ? 'Apodo borrado.' : 'Esa persona no tenía ese apodo.'));
 			}
 
 			if (subcommand === 'nota-agregar') {

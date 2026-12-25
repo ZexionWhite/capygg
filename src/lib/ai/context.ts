@@ -7,7 +7,7 @@ export interface ChannelContext {
 	/** "Nombre: texto", del más viejo al más nuevo. */
 	lines: string[];
 	/** Si el mensaje responde a otro, ese otro. */
-	replyTo: { name: string; text: string; fromBot: boolean } | null;
+	replyTo: { id: string; name: string; text: string; fromBot: boolean } | null;
 }
 
 const tidy = (text: string, max: number): string => {
@@ -53,7 +53,7 @@ export async function collectContext(message: Message<true>, botId: string): Pro
 		const referenced = await message.fetchReference().catch(() => null);
 		if (referenced && (referenced.author.id === botId || !(await isOptedOut(referenced.author.id)))) {
 			const text = tidy(referenced.cleanContent, maxCharsPerMessage);
-			if (text) replyTo = { name: referenced.author.id === botId ? 'CapyGG (vos)' : nameOf(referenced), text, fromBot: referenced.author.id === botId };
+			if (text) replyTo = { id: referenced.author.id, name: referenced.author.id === botId ? 'CapyGG (vos)' : nameOf(referenced), text, fromBot: referenced.author.id === botId };
 		}
 	}
 

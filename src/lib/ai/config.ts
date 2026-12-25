@@ -36,7 +36,9 @@ export const AI = {
 	/** Cuánto se espera un lugar libre antes de rendirse y contestar con las reglas. */
 	maxQueueWaitMs: 6_000,
 	requestTimeoutMs: 40_000,
-	maxTokens: 800,
+	/** Presupuesto de salida normal. Si el modelo se queda sin lugar (finish_reason = length) se reintenta con `retryMaxTokens`. */
+	maxTokens: 1400,
+	retryMaxTokens: 3200,
 	temperature: 0.9,
 	topP: 0.95,
 
@@ -49,8 +51,11 @@ export const AI = {
 
 	/** Contexto del canal que se le pasa a la IA. */
 	context: { messages: 8, maxAgeMs: 20 * 60_000, maxCharsPerMessage: 350 },
-	/** Largo máximo de lo que se publica (Discord tolera 2000; esto es un bot de frases, no de ensayos). */
-	replyMaxChars: 1200,
+	/** Largo máximo de lo que se publica en total (las respuestas normales son cortas; esto solo habilita explicaciones largas). */
+	replyMaxChars: 5400,
+	/** Discord tolera 2000 caracteres por mensaje: lo más largo se manda en varios mensajes en vez de cortarlo. */
+	messageChunkChars: 1900,
+	maxMessageParts: 3,
 	/** Cuánto se le muestra de lo que escribió la persona. */
 	userMessageMaxChars: 700,
 

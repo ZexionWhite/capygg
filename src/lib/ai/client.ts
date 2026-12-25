@@ -40,6 +40,8 @@ export interface ChatResult {
 	toolCalls: ToolCall[];
 	ms: number;
 	tokens: { prompt: number; completion: number } | null;
+	/** `length` = el modelo se quedó sin lugar y la respuesta está cortada. */
+	finishReason: string | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -214,7 +216,8 @@ export async function chatCompletion(request: ChatRequest): Promise<ChatResult> 
 			throw new LlmError('bad_response', 'La IA devolvió algo que no es JSON.');
 		}
 
-		const choice = (data as { choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown } }> }).choices?.[0]?.message;
+		const firstChoice = (data as { choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown; tool_calls?: unknown } }> }).choices?.[0];
+		const choice = firstChoice?.message;
 		if (!choice) {
 			recordFailure();
 			throw new LlmError('bad_response', 'La IA no devolvió ninguna respuesta.');
@@ -237,7 +240,8 @@ export async function chatCompletion(request: ChatRequest): Promise<ChatResult> 
 			content: typeof choice.content === 'string' ? choice.content : '',
 			toolCalls,
 			ms: Date.now() - startedAt,
-			tokens: usage ? { prompt: usage.prompt_tokens ?? 0, completion: usage.completion_tokens ?? 0 } : null
+			tokens: usage ? { prompt: usage.prompt_tokens ?? 0, completion: usage.completion_tokens ?? 0 } : null,
+			finishReason: typeof firstChoice?.finish_reason === 'string' ? firstChoice.finish_reason : null
 		};
 	} finally {
 		inFlight--;

@@ -31,7 +31,7 @@ const BACKFILL_RUN_BUDGET_MS = 4 * 60 * 1_000;
 const BACKFILL_MS_PER_REQUEST = 2_000;
 /** Cuántas veces se intenta una página del backfill cuando fallan solo algunas partidas, antes de seguir sin ellas. */
 const BACKFILL_MAX_PAGE_ATTEMPTS = 3;
-/** Partidas de Arena sin puesto que ya se volvieron a pedir en esta ejecución, para no repetirlo en cada sincronización. */
+/** Partidas que ya se volvieron a pedir en esta ejecución (por falta de puesto en Arena o de runas), para no repetirlo en cada sincronización. */
 const arenaPlacementRetried = new Set<string>();
 /** Intentos por página (`puuid:offset`). Vive en memoria: si el bot se reinicia, se empieza de cero. */
 const backfillPageAttempts = new Map<string, number>();
@@ -197,16 +197,16 @@ async function ingestMatch(
 		select: {
 			queueId: true,
 			gameMode: true,
-			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true, placement: true } }
+			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true, placement: true, perksJson: true } }
 		}
 	});
 
 	// Las partidas de Arena guardadas sin puesto se vuelven a pedir una vez (por ejecución del bot) para completarlo:
 	// los desafíos de Arena dependen de ese dato y las partidas viejas nunca se actualizaban.
+	// Lo mismo con las runas, que antes no se guardaban: las partidas viejas se completan al pasar por la sincronización o el backfill.
 	const missingArenaPlacement =
 		existing !== null &&
-		isArenaMatch(existing.queueId, existing.gameMode) &&
-		existing.participants[0]?.placement == null &&
+		((isArenaMatch(existing.queueId, existing.gameMode) && existing.participants[0]?.placement == null) || existing.participants[0]?.perksJson == null) &&
 		!arenaPlacementRetried.has(matchId);
 
 	// Matches stored before summoner spells and CS were saved are fetched once more to complete them.
@@ -595,6 +595,8 @@ function toParticipantCreateData(participant: RiotMatchParticipant) {
 		summoner2Id: participant.summoner2Id ?? 0,
 		totalMinionsKilled: participant.totalMinionsKilled ?? null,
 		neutralMinionsKilled: participant.neutralMinionsKilled ?? null,
+		// Runas en forma compacta ({p: árbol principal, s: secundario, k: runas, x: fragmentos}); '' si el modo no tiene runas.
+		perksJson: compactPerks(participant.perks),
 		goldEarned: participant.goldEarned ?? null,
 		totalDamageTaken: participant.totalDamageTaken ?? null,
 		totalHeal: participant.totalHeal ?? null,
@@ -603,4 +605,17 @@ function toParticipantCreateData(participant: RiotMatchParticipant) {
 		baronKills: participant.baronKills ?? null,
 		dragonKills: participant.dragonKills ?? null
 	};
+}
+
+/** Runas en forma compacta para guardar: árbol principal y secundario, las seis runas elegidas y los tres fragmentos. */
+export function compactPerks(perks: unknown): string {
+	const value = perks as { styles?: Array<{ description?: string; style?: number; selections?: Array<{ perk?: number }> }>; statPerks?: { offense?: number; flex?: number; defense?: number } } | undefined;
+	if (!value || !Array.isArray(value.styles) || value.styles.length === 0) return '';
+
+	const primary = value.styles.find((style) => style.description === 'primaryStyle') ?? value.styles[0];
+	const secondary = value.styles.find((style) => style.description === 'subStyle') ?? value.styles[1];
+	const ids = (style: typeof primary) => (style?.selections ?? []).map((selection) => selection.perk).filter((id): id is number => Number.isInteger(id));
+	const shards = [value.statPerks?.offense, value.statPerks?.flex, value.statPerks?.defense].filter((id): id is number => Number.isInteger(id));
+
+	return JSON.stringify({ p: primary?.style ?? null, s: secondary?.style ?? null, k: [...ids(primary), ...ids(secondary)], x: shards });
 }

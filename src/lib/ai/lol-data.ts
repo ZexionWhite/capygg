@@ -183,3 +183,119 @@ export async function championFacts(champion: ChampionRef): Promise<string | nul
 	});
 	return value;
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Ítems y runas (Data Dragon)                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface ItemEntry {
+	id: number;
+	name: string;
+	plaintext: string;
+	description: string;
+	gold: number;
+	from: number[];
+}
+
+export interface RuneEntry {
+	id: number;
+	name: string;
+	description: string;
+	/** Nombre del árbol (Dominación, Precisión...). `null` en los propios árboles. */
+	tree: string | null;
+}
+
+const DAY_6H = 6 * 60 * 60_000;
+let itemsCache: { at: number; value: Promise<Map<number, ItemEntry>> } | null = null;
+let runesCache: { at: number; value: Promise<Map<number, RuneEntry>> } | null = null;
+
+async function ddragonJson(path: string): Promise<unknown> {
+	const version = await dataDragonVersion();
+	const response = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/es_AR/${path}`, { signal: AbortSignal.timeout(10_000) });
+	if (response.ok) return response.json();
+
+	// Si no hay textos en castellano de Argentina se usan los de inglés, que siempre existen.
+	const fallback = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/${path}`, { signal: AbortSignal.timeout(10_000) });
+	if (!fallback.ok) throw new Error(`HTTP ${fallback.status}`);
+	return fallback.json();
+}
+
+function items(): Promise<Map<number, ItemEntry>> {
+	if (itemsCache && Date.now() - itemsCache.at < DAY_6H) return itemsCache.value;
+
+	const value = (async () => {
+		const json = (await ddragonJson('item.json')) as { data?: Record<string, { name?: string; plaintext?: string; description?: string; gold?: { total?: number }; from?: string[] }> };
+		const map = new Map<number, ItemEntry>();
+		for (const [key, item] of Object.entries(json.data ?? {})) {
+			const id = Number(key);
+			if (Number.isInteger(id) && item.name) map.set(id, { id, name: item.name, plaintext: clean(item.plaintext, 160), description: clean(item.description, 420), gold: item.gold?.total ?? 0, from: (item.from ?? []).map(Number).filter(Number.isInteger) });
+		}
+		return map;
+	})();
+
+	itemsCache = { at: Date.now(), value };
+	value.catch(() => {
+		if (itemsCache?.value === value) itemsCache = null;
+	});
+	return value;
+}
+
+function runes(): Promise<Map<number, RuneEntry>> {
+	if (runesCache && Date.now() - runesCache.at < DAY_6H) return runesCache.value;
+
+	const value = (async () => {
+		const json = (await ddragonJson('runesReforged.json')) as Array<{ id: number; name: string; slots?: Array<{ runes?: Array<{ id: number; name: string; shortDesc?: string; longDesc?: string }> }> }>;
+		const map = new Map<number, RuneEntry>();
+		for (const tree of Array.isArray(json) ? json : []) {
+			map.set(tree.id, { id: tree.id, name: tree.name, description: '', tree: null });
+			for (const slot of tree.slots ?? []) for (const rune of slot.runes ?? []) map.set(rune.id, { id: rune.id, name: rune.name, description: clean(rune.shortDesc || rune.longDesc, 300), tree: tree.name });
+		}
+		return map;
+	})();
+
+	runesCache = { at: Date.now(), value };
+	value.catch(() => {
+		if (runesCache?.value === value) runesCache = null;
+	});
+	return value;
+}
+
+export async function itemName(id: number | null | undefined): Promise<string | null> {
+	if (!id) return null;
+	return (await items().catch(() => null))?.get(id)?.name ?? null;
+}
+
+export async function runeName(id: number | null | undefined): Promise<string | null> {
+	if (!id) return null;
+	return (await runes().catch(() => null))?.get(id)?.name ?? null;
+}
+
+function lookupByName<T extends { name: string }>(entries: Iterable<T>, query: string): T | null {
+	const wanted = normalizeText(query);
+	if (wanted.length < 2) return null;
+
+	const all = [...entries];
+	const exact = all.find((entry) => normalizeText(entry.name) === wanted);
+	if (exact) return exact;
+
+	const partial = all.filter((entry) => normalizeText(entry.name).includes(wanted));
+	return partial.length === 1 ? partial[0]! : null;
+}
+
+export async function findItem(query: string): Promise<ItemEntry | null> {
+	return lookupByName((await items().catch(() => new Map<number, ItemEntry>())).values(), query);
+}
+
+export async function findRune(query: string): Promise<RuneEntry | null> {
+	return lookupByName((await runes().catch(() => new Map<number, RuneEntry>())).values(), query);
+}
+
+export async function itemFacts(item: ItemEntry): Promise<string> {
+	const catalog = await items().catch(() => new Map<number, ItemEntry>());
+	const parts = item.from.map((id) => catalog.get(id)?.name).filter(Boolean);
+	return [`${item.name} · ${item.gold} de oro${parts.length > 0 ? ` · se arma con: ${parts.join(' + ')}` : ''}`, item.plaintext, item.description].filter(Boolean).join('\n');
+}
+
+export function runeFacts(rune: RuneEntry): string {
+	return `${rune.name}${rune.tree ? ` (${rune.tree})` : ' (árbol de runas)'}${rune.description ? `: ${rune.description}` : ''}`;
+}

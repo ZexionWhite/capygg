@@ -346,7 +346,9 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 		if (media?.type === 'file' && !permissions.has(PermissionFlagsBits.AttachFiles)) media = null;
 		if (media?.type === 'url' && !permissions.has(PermissionFlagsBits.EmbedLinks)) media = null;
 
-		const text = reply.text || null;
+		// Respuestas largas: se mandan en varios mensajes (cortados en oraciones completas) en vez de truncarse.
+		const [firstPart, ...otherParts] = reply.parts.length > 0 ? reply.parts : reply.text ? [reply.text] : [];
+		const text = firstPart ?? null;
 		if (!text && !media) return;
 
 		const body = media?.type === 'url'
@@ -363,6 +365,7 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 			};
 
 		const sent = await message.reply({ ...body, allowedMentions: { parse: [], repliedUser: false }, failIfNotExists: false });
+		for (const part of otherParts) await message.channel.send({ content: part, allowedMentions: { parse: [] } });
 
 		// Se guarda lo que dijo el bot (nunca lo de los usuarios) para aprender de las reacciones que reciba.
 		if (reply.text) await recordAiMessage(sent.id, message.guild.id, reply.text).catch((error: unknown) => log.warn('No pude guardar el mensaje de la IA.', error));

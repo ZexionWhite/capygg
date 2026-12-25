@@ -430,3 +430,86 @@ model AiUsage {
   count     Int      @default(0)
   updatedAt DateTime @updatedAt
 }
+
+/// Canales que el bot trata como privados (staff, etc.): lo que pasa ahí no se usa ni se comenta fuera de ellos.
+model AiPrivateChannel {
+  guildId   String
+  channelId String
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@id([guildId, channelId])
+}
+
+/// Cómo le dicen a cada persona ("Vico", "el Vico", "Vic"). `alias` va normalizado (minúsculas, sin tildes ni espacios).
+model UserAlias {
+  id        Int      @id @default(autoincrement())
+  guildId   String
+  discordId String
+  alias     String
+  display   String
+  /// `manual` (un admin) o `learned` (la propia persona dijo "decime X").
+  source    String
+  createdAt DateTime @default(now())
+
+  @@unique([guildId, discordId, alias])
+  @@index([guildId, alias])
+}
+
+/// Lo que una persona dijo de sí misma (género, cómo prefiere que le hablen). Nunca se infiere del nombre ni del avatar.
+model UserFact {
+  discordId String
+  key       String
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@id([discordId, key])
+}
+
+/// Relación del bot con cada persona en un servidor. Varias dimensiones que se mueven despacio y se relajan con el tiempo.
+model UserRelation {
+  guildId           String
+  discordId         String
+  /// 0 (no se conocen) a 1 (de la casa).
+  familiarity       Float    @default(0)
+  /// -1 (mala onda) a 1 (mucha afinidad).
+  affinity          Float    @default(0)
+  trust             Float    @default(0)
+  rivalry           Float    @default(0)
+  tension           Float    @default(0)
+  interactions      Int      @default(0)
+  lastInteractionAt DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@id([guildId, discordId])
+}
+
+/// Cosas que vale la pena recordar de una persona (chistes internos, logros, conflictos). Los de canales privados solo se usan en ese canal.
+model UserMoment {
+  id         Int      @id @default(autoincrement())
+  guildId    String
+  discordId  String
+  channelId  String
+  isPrivate  Boolean  @default(false)
+  kind       String
+  text       String
+  importance Int      @default(1)
+  createdAt  DateTime @default(now())
+
+  @@index([guildId, discordId])
+}
+
+/// Registro de las acciones de moderación que la IA propuso y el dueño confirmó (o que fallaron).
+model AiModeration {
+  id         Int      @id @default(autoincrement())
+  guildId    String
+  executorId String
+  targetId   String
+  action     String
+  detail     String?
+  reason     String?
+  status     String
+  createdAt  DateTime @default(now())
+
+  @@index([guildId, createdAt])
+}
