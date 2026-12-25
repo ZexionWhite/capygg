@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.10.0](https://github.com/ZexionWhite/capygg/compare/v1.9.1...v1.10.0) (2026-12-25)
+
+### Features
+
+* enhance auto-reply functionality to handle long responses and send in multiple messages ([35adc3e](https://github.com/ZexionWhite/capygg/commit/35adc3ed5a6c373aeb3c17c2d03715121281f231))
+
 ## [1.9.1](https://github.com/ZexionWhite/capygg/compare/v1.9.0...v1.9.1) (2026-12-18)
 
 ### Bug Fixes
