@@ -21,6 +21,7 @@ import { ensureAutoReplyLoaded, isAiEnabled, isAutoReplyEnabled, isAutoReplyTime
 import { INSULT_TIMEOUT } from '../lib/autoreply/timeouts.js';
 import { aiHealth } from '../lib/ai/client.js';
 import { AI, aiConfigured } from '../lib/ai/config.js';
+import { markEngaged, shouldEvaluate } from '../lib/ai/engagement.js';
 import { recordAiMessage } from '../lib/ai/memory.js';
 import { generateAiReply, type AiReply } from '../lib/ai/service.js';
 import { createLogger } from '../lib/logger.js';
@@ -151,6 +152,26 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 		const addressing: Addressing =
 			mentioned || repliedToBot ? 'mention' : named ? 'named' : null;
 
+		// Participación sin mención: si el bot venía charlando en este canal, evalúa si le toca hablar. No cae a las reglas:
+		// si no tiene nada que aportar, se calla.
+		const aiMessage = message.inGuild() ? message : null;
+		if (!addressing && aiMessage && isAiEnabled(guildId) && aiConfigured() && aiHealth().available && !aiUserCooldown.isActive(message.author.id, now)) {
+			const me = guild.members.me;
+			const channel = getSendableChannel(message);
+
+			if (me && channel && channel.permissionsFor(me).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])
+				&& shouldEvaluate({ channelId, guildId, authorId: message.author.id, content, mentionedIds: [...message.mentions.users.keys()], now })) {
+				aiUserCooldown.start(message.author.id, AI.userCooldownMs, now);
+				const reply = await generateAiReply({ message: aiMessage, content, mode: 'engaged' });
+
+				if (reply) {
+					await this.sendAiReply(aiMessage, reply);
+					markEngaged(channelId, [message.author.id]);
+				}
+				return;
+			}
+		}
+
 		if (addressing) {
 			if (addressedCooldown.isActive(channelId, now)) return;
 		} else {
@@ -181,7 +202,6 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 		});
 
 		// IA: si el servidor la activó, contesta ella cuando lo mencionan. Las reglas siguen decidiendo los timeouts y quedan de respaldo.
-		const aiMessage = message.inGuild() ? message : null;
 		const useAi =
 			aiMessage !== null &&
 			addressing !== null &&
@@ -243,6 +263,8 @@ export class AutoReplyListener extends Listener<typeof Events.MessageCreate> {
 
 			if (reply) {
 				await this.sendAiReply(aiMessage, reply);
+				// La charla queda abierta: el bot sigue atento a quienes participan, aunque no lo vuelvan a mencionar.
+				markEngaged(channelId, [message.author.id, ...[...message.mentions.users.keys()].filter((id) => id !== botId)]);
 				return;
 			}
 

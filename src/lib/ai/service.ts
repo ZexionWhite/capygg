@@ -19,7 +19,8 @@ import { summarizeMember } from './profiles.js';
 import { applyMemoryBlock, describeMoments, describeRelation, getMoments, readRelation, touchRelation } from './relations.js';
 import { finalizeReply } from './sanitize.js';
 import { searchConfigured } from './search.js';
-import { runTool, TOOL_SPECS, type ToolContext } from './tools.js';
+import { requestModeration } from './moderation.js';
+import { runTool, toolSpecs, type ToolContext } from './tools.js';
 
 const log = createLogger('ai');
 
@@ -206,10 +207,13 @@ export async function generateAiReply(input: { message: Message<true>; content: 
 			author,
 			mentioned,
 			allowedUrls: new Set(),
-			searchesLeft: { count: 1 }
+			searchesLeft: { count: 1 },
+			isOwner,
+			// La moderación solo existe si escribe el dueño Y lo mencionaron o le respondieron: nunca en modo escucha.
+			...(isOwner && mode === 'addressed' ? { moderate: (request: Parameters<typeof requestModeration>[1]) => requestModeration(message, request) } : {})
 		};
 
-		const tools = toolsUnsupported() ? undefined : TOOL_SPECS.filter((tool) => tool.function.name !== 'buscar_web' || searchConfigured());
+		const tools = toolsUnsupported() ? undefined : toolSpecs({ search: searchConfigured(), moderation: Boolean(toolContext.moderate) });
 		const toolsUsed: string[] = [];
 		let promptTokens = 0;
 		let completionTokens = 0;

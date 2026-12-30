@@ -49,6 +49,21 @@ export const AI = {
 	userCooldownMs: 6_000,
 	guildHourlyCap: 60,
 
+	/**
+	 * Participación sin mención. Después de hablar, el bot queda "enganchado" en el canal un rato y evalúa los mensajes de
+	 * quienes están en la conversación. Cada evaluación es un pedido al modelo, así que hay intervalo mínimo y tope por hora.
+	 */
+	engagement: {
+		windowMs: 4 * 60_000,
+		extendMs: 3 * 60_000,
+		maxMs: 10 * 60_000,
+		/** Mínimo entre dos evaluaciones en el mismo canal. */
+		minGapMs: 15_000,
+		/** Un mensaje de alguien más cuenta como parte de la charla si llega hasta este tiempo después de uno de los participantes. */
+		flowGapMs: 60_000,
+		guildHourlyCap: 30
+	},
+
 	/** Contexto del canal que se le pasa a la IA. */
 	context: { messages: 8, maxAgeMs: 20 * 60_000, maxCharsPerMessage: 350 },
 	/** Largo máximo de lo que se publica en total (las respuestas normales son cortas; esto solo habilita explicaciones largas). */
