@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.12.0](https://github.com/ZexionWhite/capygg/compare/v1.11.1...v1.12.0) (2026-12-30)
+
+### Features
+
+* add ForceResyncMatches command to resync match history for accounts ([0688424](https://github.com/ZexionWhite/capygg/commit/0688424c4cf99bca72247b02ea33769a1f370b4c))
+
 ## [1.11.1](https://github.com/ZexionWhite/capygg/compare/v1.11.0...v1.11.1) (2026-12-30)
 
 ## [1.11.0](https://github.com/ZexionWhite/capygg/compare/v1.10.0...v1.11.0) (2026-12-30)
