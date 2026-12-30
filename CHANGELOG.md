@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.11.0](https://github.com/ZexionWhite/capygg/compare/v1.10.0...v1.11.0) (2026-12-30)
+
+### Features
+
+* implement AI engagement evaluation and moderation commands ([eb084a6](https://github.com/ZexionWhite/capygg/commit/eb084a6c59c89cd1ced758fa1947ad86eca303cc))
+
 ## [1.10.0](https://github.com/ZexionWhite/capygg/compare/v1.9.1...v1.10.0) (2026-12-25)
 
 ### Features
