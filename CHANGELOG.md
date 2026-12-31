@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.13.0](https://github.com/ZexionWhite/capygg/compare/v1.12.0...v1.13.0) (2026-12-31)
+
+### Features
+
+* add match coaching analysis module with detailed player performance insights ([5ad32ec](https://github.com/ZexionWhite/capygg/commit/5ad32ec57f0cded5041d0381c8fb5c131d461ab3))
+
 ## [1.12.0](https://github.com/ZexionWhite/capygg/compare/v1.11.1...v1.12.0) (2026-12-30)
 
 ### Features
