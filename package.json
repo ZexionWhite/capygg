@@ -47,6 +47,7 @@
 		"generate": "sapphire generate",
 		"build": "tsc",
 		"watch": "tsc -w",
+		"test:timeline": "npm run build && node --test dist/lib/riot/timeline-analysis.test.js dist/lib/riot/timeline-storage.test.js dist/lib/riot/behavior-analysis.test.js dist/lib/riot/map-zones.test.js dist/lib/riot/match-coach.test.js dist/lib/riot/search.test.js dist/lib/ai/tools.test.js dist/lib/ai/client.test.js",
 		"start": "node dist/index.js",
 		"dev": "npm run build && npm run start",
 		"watch:start": "tsc-watch --onSuccess \"npm run start\"",

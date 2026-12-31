@@ -8,6 +8,7 @@ const VERSION_RETRY_MS = 5 * 60_000;
 
 let known = DATA_DRAGON_VERSION;
 let cache: { value: Promise<string>; fetchedAt: number } | null = null;
+let versionsCache: { value: Promise<string[]>; fetchedAt: number } | null = null;
 
 /** Última versión conocida de Data Dragon, sin esperar a la red (arranca con `DATA_DRAGON_VERSION`). */
 export function knownDataDragonVersion(): string {
@@ -32,19 +33,39 @@ export function dataDragonVersion(): Promise<string> {
 	return value;
 }
 
+/** Data Dragon's closest available content version for a match's game patch. */
+export async function dataDragonVersionForGame(gameVersion: string | null | undefined): Promise<string | null> {
+	const patch = gameVersion?.match(/^(\d+\.\d+)(?:\.|$)/)?.[1];
+	if (!patch) return null;
+
+	if (!versionsCache || Date.now() - versionsCache.fetchedAt >= VERSION_TTL_MS) {
+		const value = fetchVersionList();
+		versionsCache = { value, fetchedAt: Date.now() };
+		void value.then((versions) => {
+			if (versions.length === 0 && versionsCache?.value === value) versionsCache.fetchedAt = Date.now() - VERSION_TTL_MS + VERSION_RETRY_MS;
+		});
+	}
+
+	const versions = await versionsCache.value;
+	return versions.find((version) => version.startsWith(`${patch}.`)) ?? null;
+}
+
 async function fetchLatestVersion(): Promise<string | null> {
+	return (await fetchVersionList())[0] ?? null;
+}
+
+async function fetchVersionList(): Promise<string[]> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 	try {
 		const response = await instrumentedFetch(VERSIONS_URL, { signal: controller.signal });
-		if (!response.ok) return null;
+		if (!response.ok) return [];
 
 		const list: unknown = await response.json();
-		const latest = Array.isArray(list) ? list[0] : null;
-		return typeof latest === 'string' && /^\d+(\.\d+){1,3}$/.test(latest) ? latest : null;
+		return Array.isArray(list) ? list.filter((value): value is string => typeof value === 'string' && /^\d+(\.\d+){1,3}$/.test(value)) : [];
 	} catch {
-		return null;
+		return [];
 	} finally {
 		clearTimeout(timeout);
 	}

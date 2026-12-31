@@ -35,6 +35,7 @@ export interface RiotChampionMastery {
 
 export interface RiotMatchParticipant {
 	puuid: string;
+	participantId?: number;
 	championName: string;
 	championId?: number;
 	teamId?: number;
@@ -44,8 +45,37 @@ export interface RiotMatchParticipant {
 	riotIdGameName?: string;
 	riotIdTagline?: string;
 	champLevel?: number;
+	champExperience?: number;
 	totalDamageDealtToChampions?: number;
+	totalDamageDealt?: number;
+	damageDealtToBuildings?: number;
+	damageDealtToObjectives?: number;
+	damageDealtToTurrets?: number;
 	visionScore?: number;
+	damageSelfMitigated?: number;
+	totalUnitsHealed?: number;
+	totalDamageShieldedOnTeammates?: number;
+	totalTimeCCDealt?: number;
+	timeCCingOthers?: number;
+	totalTimeSpentDead?: number;
+	longestTimeSpentLiving?: number;
+	goldSpent?: number;
+	turretTakedowns?: number;
+	inhibitorTakedowns?: number;
+	baronTakedowns?: number;
+	dragonTakedowns?: number;
+	firstBloodKill?: boolean;
+	firstBloodAssist?: boolean;
+	doubleKills?: number;
+	tripleKills?: number;
+	quadraKills?: number;
+	pentaKills?: number;
+	largestKillingSpree?: number;
+	largestMultiKill?: number;
+	killingSprees?: number;
+	challenges?: Record<string, unknown>;
+	gameEndedInSurrender?: boolean;
+	teamEarlySurrendered?: boolean;
 	item0?: number;
 	item1?: number;
 	item2?: number;
@@ -85,6 +115,49 @@ export interface RiotMatchDetails {
 	gameDuration: number;
 	gameVersion?: string;
 	participants: RiotMatchParticipant[];
+	rawJson: string;
+}
+
+export interface RiotTimelineParticipantFrame {
+	participantId?: number;
+	totalGold?: number;
+	currentGold?: number;
+	level?: number;
+	xp?: number;
+	minionsKilled?: number;
+	jungleMinionsKilled?: number;
+	position?: { x: number; y: number };
+}
+
+export interface RiotTimelineEvent {
+	type: string;
+	timestamp: number;
+	participantId?: number;
+	killerId?: number;
+	victimId?: number;
+	assistingParticipantIds?: number[];
+	itemId?: number;
+	skillSlot?: number;
+	wardType?: string;
+	monsterType?: string;
+	monsterSubType?: string;
+	buildingType?: string;
+	laneType?: string;
+	teamId?: number;
+	position?: { x: number; y: number };
+}
+
+export interface RiotTimelineFrame {
+	timestamp: number;
+	participantFrames: Record<string, RiotTimelineParticipantFrame>;
+	events: RiotTimelineEvent[];
+}
+
+export interface RiotMatchTimeline {
+	matchId: string;
+	participants: string[];
+	frames: RiotTimelineFrame[];
+	rawJson: string;
 }
 
 export interface RiotMatchSummary {

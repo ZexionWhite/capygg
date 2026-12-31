@@ -83,8 +83,6 @@ export const AI = {
 		timeoutMs: 12_000
 	},
 
-	/** Datos de campeones inyectados automáticamente cuando se los nombra en el mensaje. */
-	maxChampionsInjected: 2,
 	/** Rondas de herramientas por respuesta (cada una es un pedido más al modelo). */
 	maxToolRounds: 1
 } as const;

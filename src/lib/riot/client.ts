@@ -9,6 +9,7 @@ import type {
 	RiotLeagueEntry,
 	RiotMatchDetails,
 	RiotMatchSummary,
+	RiotMatchTimeline,
 	RiotSummonerResponse
 } from '../types/riot.js';
 import { createLogger } from '../logger.js';
@@ -201,7 +202,24 @@ export class RiotClient {
 			gameStartTimestamp: info.gameStartTimestamp,
 			gameDuration: info.gameDuration,
 			gameVersion: info.gameVersion,
-			participants: info.participants
+			participants: info.participants,
+			rawJson: JSON.stringify(data)
+		};
+	}
+
+	/** Fetches the complete Match-V5 timeline, preserving the original Riot payload. */
+	public async getMatchTimeline(matchId: string, region: Region, priority: RiotRequestPriority = 'background'): Promise<RiotMatchTimeline> {
+		const route = REGIONS[region].regionalRoute;
+		const data = await this.request<unknown>(
+			`https://${route}.api.riotgames.com/lol/match/v5/matches/${encodeURIComponent(matchId)}/timeline`,
+			priority
+		);
+		if (!this.isMatchTimelineResponse(data)) throw new RiotApiError('UNKNOWN', 'Riot returned an invalid match timeline.');
+		return {
+			matchId: data.metadata.matchId,
+			participants: data.metadata.participants,
+			frames: data.info.frames,
+			rawJson: JSON.stringify(data)
 		};
 	}
 
@@ -457,6 +475,43 @@ export class RiotClient {
 			typeof infoValue.gameDuration === 'number' &&
 			Array.isArray(participants) &&
 			participants.every((participant) => this.isMatchParticipant(participant))
+		);
+	}
+
+	private isMatchTimelineResponse(data: unknown): data is {
+		metadata: { matchId: string; participants: string[] };
+		info: { frames: RiotMatchTimeline['frames'] };
+	} {
+		if (!data || typeof data !== 'object') return false;
+		const value = data as Record<string, unknown>;
+		const metadata = value.metadata;
+		const info = value.info;
+		if (!metadata || typeof metadata !== 'object' || !info || typeof info !== 'object') return false;
+		const metadataValue = metadata as Record<string, unknown>;
+		const infoValue = info as Record<string, unknown>;
+		const frames = infoValue.frames;
+		return (
+			typeof metadataValue.matchId === 'string' &&
+			Array.isArray(metadataValue.participants) &&
+			metadataValue.participants.every((puuid): puuid is string => typeof puuid === 'string') &&
+			Array.isArray(frames) &&
+			frames.every((frame) => {
+				if (!frame || typeof frame !== 'object') return false;
+				const value = frame as Record<string, unknown>;
+				return (
+					typeof value.timestamp === 'number' &&
+					value.participantFrames !== null &&
+					typeof value.participantFrames === 'object' &&
+					Array.isArray(value.events) &&
+					value.events.every(
+						(event) =>
+							Boolean(event) &&
+							typeof event === 'object' &&
+							typeof (event as Record<string, unknown>).type === 'string' &&
+							typeof (event as Record<string, unknown>).timestamp === 'number'
+					)
+				);
+			})
 		);
 	}
 

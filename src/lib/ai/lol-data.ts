@@ -206,25 +206,27 @@ export interface RuneEntry {
 }
 
 const DAY_6H = 6 * 60 * 60_000;
-let itemsCache: { at: number; value: Promise<Map<number, ItemEntry>> } | null = null;
-let runesCache: { at: number; value: Promise<Map<number, RuneEntry>> } | null = null;
+const itemsCache = new Map<string, { at: number; value: Promise<Map<number, ItemEntry>> }>();
+const runesCache = new Map<string, { at: number; value: Promise<Map<number, RuneEntry>> }>();
 
-async function ddragonJson(path: string): Promise<unknown> {
-	const version = await dataDragonVersion();
-	const response = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/es_AR/${path}`, { signal: AbortSignal.timeout(10_000) });
+async function ddragonJson(path: string, version?: string): Promise<unknown> {
+	const selectedVersion = version ?? (await dataDragonVersion());
+	const response = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${selectedVersion}/data/es_AR/${path}`, { signal: AbortSignal.timeout(10_000) });
 	if (response.ok) return response.json();
 
 	// Si no hay textos en castellano de Argentina se usan los de inglés, que siempre existen.
-	const fallback = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/${path}`, { signal: AbortSignal.timeout(10_000) });
+	const fallback = await instrumentedFetch(`https://ddragon.leagueoflegends.com/cdn/${selectedVersion}/data/en_US/${path}`, { signal: AbortSignal.timeout(10_000) });
 	if (!fallback.ok) throw new Error(`HTTP ${fallback.status}`);
 	return fallback.json();
 }
 
-function items(): Promise<Map<number, ItemEntry>> {
-	if (itemsCache && Date.now() - itemsCache.at < DAY_6H) return itemsCache.value;
+async function items(version?: string): Promise<Map<number, ItemEntry>> {
+	const selectedVersion = version ?? (await dataDragonVersion());
+	const cached = itemsCache.get(selectedVersion);
+	if (cached && Date.now() - cached.at < DAY_6H) return cached.value;
 
 	const value = (async () => {
-		const json = (await ddragonJson('item.json')) as { data?: Record<string, { name?: string; plaintext?: string; description?: string; gold?: { total?: number }; from?: string[] }> };
+		const json = (await ddragonJson('item.json', selectedVersion)) as { data?: Record<string, { name?: string; plaintext?: string; description?: string; gold?: { total?: number }; from?: string[] }> };
 		const map = new Map<number, ItemEntry>();
 		for (const [key, item] of Object.entries(json.data ?? {})) {
 			const id = Number(key);
@@ -233,18 +235,20 @@ function items(): Promise<Map<number, ItemEntry>> {
 		return map;
 	})();
 
-	itemsCache = { at: Date.now(), value };
+	itemsCache.set(selectedVersion, { at: Date.now(), value });
 	value.catch(() => {
-		if (itemsCache?.value === value) itemsCache = null;
+		if (itemsCache.get(selectedVersion)?.value === value) itemsCache.delete(selectedVersion);
 	});
 	return value;
 }
 
-function runes(): Promise<Map<number, RuneEntry>> {
-	if (runesCache && Date.now() - runesCache.at < DAY_6H) return runesCache.value;
+async function runes(version?: string): Promise<Map<number, RuneEntry>> {
+	const selectedVersion = version ?? (await dataDragonVersion());
+	const cached = runesCache.get(selectedVersion);
+	if (cached && Date.now() - cached.at < DAY_6H) return cached.value;
 
 	const value = (async () => {
-		const json = (await ddragonJson('runesReforged.json')) as Array<{ id: number; name: string; slots?: Array<{ runes?: Array<{ id: number; name: string; shortDesc?: string; longDesc?: string }> }> }>;
+		const json = (await ddragonJson('runesReforged.json', selectedVersion)) as Array<{ id: number; name: string; slots?: Array<{ runes?: Array<{ id: number; name: string; shortDesc?: string; longDesc?: string }> }> }>;
 		const map = new Map<number, RuneEntry>();
 		for (const tree of Array.isArray(json) ? json : []) {
 			map.set(tree.id, { id: tree.id, name: tree.name, description: '', tree: null });
@@ -253,21 +257,21 @@ function runes(): Promise<Map<number, RuneEntry>> {
 		return map;
 	})();
 
-	runesCache = { at: Date.now(), value };
+	runesCache.set(selectedVersion, { at: Date.now(), value });
 	value.catch(() => {
-		if (runesCache?.value === value) runesCache = null;
+		if (runesCache.get(selectedVersion)?.value === value) runesCache.delete(selectedVersion);
 	});
 	return value;
 }
 
-export async function itemName(id: number | null | undefined): Promise<string | null> {
-	if (!id) return null;
-	return (await items().catch(() => null))?.get(id)?.name ?? null;
+export async function itemName(id: number | null | undefined, version?: string | null): Promise<string | null> {
+	if (!id || version === null) return null;
+	return (await items(version).catch(() => null))?.get(id)?.name ?? null;
 }
 
-export async function runeName(id: number | null | undefined): Promise<string | null> {
-	if (!id) return null;
-	return (await runes().catch(() => null))?.get(id)?.name ?? null;
+export async function runeName(id: number | null | undefined, version?: string | null): Promise<string | null> {
+	if (!id || version === null) return null;
+	return (await runes(version).catch(() => null))?.get(id)?.name ?? null;
 }
 
 function lookupByName<T extends { name: string }>(entries: Iterable<T>, query: string): T | null {

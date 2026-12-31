@@ -2,6 +2,7 @@ import { ApplyOptions } from '@sapphire/decorators';
 import { InteractionHandler, InteractionHandlerTypes } from '@sapphire/framework';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { cancelModeration, executeModeration, MODERATION_PREFIX, pendingModeration } from '../lib/ai/moderation.js';
+import { generateModerationStatusReply } from '../lib/ai/service.js';
 import { isBotOwner } from '../lib/owner.js';
 
 /** Botones Confirmar y Cancelar de las acciones de moderación que propone la IA. Solo el dueño del bot puede usarlos. */
@@ -25,7 +26,13 @@ export class AiModerationHandler extends InteractionHandler {
 			return interaction.update({ content: 'Cancelado: no se hizo nada.', components: [] });
 		}
 
+		await interaction.deferUpdate();
 		const result = await executeModeration(id, interaction.user.id, guild);
-		return interaction.update({ content: `${result.ok ? '✅' : '❌'} ${result.text}`, components: [] });
+		const reply = await generateModerationStatusReply({
+			guildName: guild.name,
+			stage: result.ok ? 'completed' : 'failed',
+			statusText: result.text
+		});
+		return interaction.message.edit({ content: `${result.ok ? '✅' : '❌'} ${reply ?? result.text}`, components: [] });
 	}
 }

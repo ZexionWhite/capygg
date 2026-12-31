@@ -1,5 +1,5 @@
 import { container } from '@sapphire/framework';
-import type { Guild } from 'discord.js';
+import { DiscordAPIError, RESTJSONErrorCodes, type Guild } from 'discord.js';
 import { normalizeText } from './lol-data.js';
 
 /* -------------------------------------------------------------------------- */
@@ -113,13 +113,30 @@ export async function findMembers(guild: Guild, query: string): Promise<MemberRe
 
 	const exact = new Map<string, MemberRef>();
 	const partial: MemberRef[] = [];
+	const members = new Map(guild.members.cache);
 
-	// Los apodos y los nombres exactos van juntos: si coinciden con personas distintas, hay que preguntar a cuál se refiere.
-	for (const id of (await aliasIndex(guild.id)).get(wanted) ?? []) if (guild.members.cache.has(id)) exact.set(id, { id, name: memberName(guild, id) });
+	const searchQuery = query.trim().replace(/^@+/, '');
+	if (normalizeText(searchQuery).length >= 2) {
+		const searched = await guild.members.search({ query: searchQuery, limit: 100 });
+		for (const [id, member] of searched) members.set(id, member);
+	}
 
-	for (const member of guild.members.cache.values()) {
+	for (const id of (await aliasIndex(guild.id)).get(wanted) ?? []) {
+		let member = members.get(id);
+		if (!member) {
+			try {
+				member = await guild.members.fetch(id);
+				members.set(id, member);
+			} catch (error) {
+				if (!(error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMember)) throw error;
+			}
+		}
+		if (member) exact.set(id, { id, name: member.displayName });
+	}
+
+	for (const member of members.values()) {
 		const names = [member.displayName, member.user?.username, member.user?.globalName ?? ''].map((value) => normalizeText(value ?? ''));
-		const ref = { id: member.id, name: memberName(guild, member.id) };
+		const ref = { id: member.id, name: member.displayName || member.user?.globalName || member.user?.username || member.id };
 		if (names.includes(wanted)) exact.set(member.id, ref);
 		else if (wanted.length >= 3 && names.some((name) => name.includes(wanted))) partial.push(ref);
 	}

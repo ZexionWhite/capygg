@@ -8,11 +8,21 @@ import { normalizeText } from './lol-data.js';
  */
 let cache: { at: number; value: Promise<ApplicationCommand[]> } | null = null;
 
+function uniqueCommands(commands: ApplicationCommand[]): ApplicationCommand[] {
+	const unique = new Map<string, ApplicationCommand>();
+	for (const command of commands) {
+		const previous = unique.get(command.name);
+		const quality = (value: ApplicationCommand) => (value.description.trim() ? 10_000 : 0) + (value.options?.length ?? 0) * 100 + value.description.length;
+		if (!previous || quality(command) > quality(previous)) unique.set(command.name, command);
+	}
+	return [...unique.values()];
+}
+
 async function registered(): Promise<ApplicationCommand[]> {
 	if (cache && Date.now() - cache.at < 10 * 60_000) return cache.value;
 
 	const application = container.client.application;
-	const value = (application ? application.commands.fetch().then((commands) => [...commands.values()]) : Promise.resolve([] as ApplicationCommand[])).catch(() => [] as ApplicationCommand[]);
+	const value = (application ? application.commands.fetch().then((commands) => uniqueCommands([...commands.values()])) : Promise.resolve([] as ApplicationCommand[])).catch(() => [] as ApplicationCommand[]);
 	cache = { at: Date.now(), value };
 	void value.then((list) => {
 		if (list.length === 0 && cache?.value === value) cache = null;
@@ -30,6 +40,41 @@ function ownerOnlyNames(): Set<string> {
 	return names;
 }
 
+function words(value: string): string[] {
+	return value
+		.toLowerCase()
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.replace(/[^\p{L}\p{N}]+/gu, ' ')
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+}
+
+/** Devuelve una consulta si el mensaje pide la lista o información de un comando real. */
+export function explicitCommandQuery(value: string, isOwner: boolean): string | null {
+	const tokens = words(value);
+	const text = tokens.join(' ');
+	if (
+		/\b(?:comandos capygg|comandos?)\b/.test(text) &&
+		/\b(?:todos?|todas|cuales|lista|listame|mostr\w*|decime|capygg)\b/.test(text)
+	)
+		return '';
+
+	const hidden = ownerOnlyNames();
+	const commandNames = [...container.stores.get('commands').keys()];
+	const match = commandNames
+		.map((name) => ({ name, parts: words(name) }))
+		.sort((a, b) => b.parts.length - a.parts.length)
+		.find(({ parts }) => parts.length > 0 && tokens.some((_, index) => parts.every((part, offset) => tokens[index + offset] === part)));
+	if (!match) return null;
+	if (!isOwner && hidden.has(match.name)) return null;
+
+	const commandQuestion = /\b(?:como funciona|como se usa|como uso|que hace|para que sirve|explic\w*|detall\w*|informacion de|info de)\b/.test(text);
+	const isBareName = tokens.length === match.parts.length && match.parts.every((part, index) => tokens[index] === part);
+	return commandQuestion || isBareName || value.includes(`/${match.name}`) ? match.name : null;
+}
+
 interface Option {
 	type: number;
 	name: string;
@@ -41,13 +86,14 @@ interface Option {
 const optionList = (options: readonly Option[] | undefined) =>
 	(options ?? [])
 		.filter((option) => option.type !== ApplicationCommandOptionType.Subcommand && option.type !== ApplicationCommandOptionType.SubcommandGroup)
-		.map((option) => `${option.name}${option.required ? '*' : ''}`)
+		.map((option) => `${option.name}${option.required ? ' (obligatorio)' : ''}`)
 		.join(', ');
 
 function detail(command: ApplicationCommand): string {
 	const options = (command.options ?? []) as unknown as Option[];
 	const subcommands = options.filter((option) => option.type === ApplicationCommandOptionType.Subcommand || option.type === ApplicationCommandOptionType.SubcommandGroup);
-	const lines = [`/${command.name} — ${command.description}${command.defaultMemberPermissions ? ' [pide permisos de administrador]' : ''}`];
+	const description = command.description.trim() || 'Sin descripción registrada.';
+	const lines = [`/${command.name} — ${description}${command.defaultMemberPermissions ? ' [pide permisos de administrador]' : ''}`];
 
 	if (subcommands.length === 0) {
 		const list = optionList(options);
@@ -71,12 +117,14 @@ export async function describeCommands(query: string, isOwner: boolean): Promise
 	if (commands.length === 0) return 'No pude leer la lista de comandos en este momento.';
 
 	const wanted = normalizeText(query);
-	const matches = wanted ? commands.filter((command) => normalizeText(command.name).includes(wanted) || normalizeText(command.description).includes(wanted) || (command.options ?? []).some((option) => normalizeText(option.name).includes(wanted))) : commands;
-	if (matches.length === 0) return `No hay ningún comando que coincida con "${query}". No inventes uno.`;
+	const exact = wanted ? commands.filter((command) => normalizeText(command.name) === wanted) : [];
+	const matches = exact.length > 0 ? exact : wanted ? commands.filter((command) => normalizeText(command.name).includes(wanted) || normalizeText(command.description).includes(wanted) || (command.options ?? []).some((option) => normalizeText(option.name).includes(wanted))) : commands;
+	if (matches.length === 0) return `No encontré ningún comando que coincida con "${query}".`;
 
-	const header = 'COMANDOS REALES DE CAPYGG (leídos de Discord; * = opción obligatoria). Si algo no está acá, no existe:';
-	if (matches.length <= 3) return `${header}\n${matches.map(detail).join('\n')}`;
-	return `${header}\n${matches.slice(0, 40).map((command) => `/${command.name} — ${command.description}`).join('\n')}\n(Pedí un comando puntual para ver sus subcomandos y opciones.)`;
+	if (matches.length <= 3) return matches.map(detail).join('\n');
+	return matches
+		.map((command) => `/${command.name} — ${command.description.trim() || 'Sin descripción registrada.'}`)
+		.join('\n');
 }
 
 /** Para las pruebas. */

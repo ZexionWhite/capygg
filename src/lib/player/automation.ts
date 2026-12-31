@@ -44,7 +44,18 @@ export interface AutomationResult {
 	eloFailed: boolean;
 }
 
-type EloLookup = { ok: true; tier: string; riotTier: string; division: string | null; lp: number | undefined; wins: number; losses: number } | { ok: false; error: unknown };
+type EloLookup =
+	| {
+			ok: true;
+			tier: string;
+			riotTier: string;
+			division: string | null;
+			lp: number | undefined;
+			wins: number;
+			losses: number;
+			rankHistory: Array<{ queue: string; observed: RankObservation | null }>;
+	  }
+	| { ok: false; error: unknown };
 
 /** Rango de Solo/Duo de una cuenta, ya normalizado a la key de ELO_TIERS. Una sola consulta por cuenta, sin importar cuántos servidores haya. */
 async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriority): Promise<EloLookup> {
@@ -52,12 +63,50 @@ async function lookupSoloTier(account: RiotAccount, priority: RiotRequestPriorit
 		if (!isRegion(account.region)) throw new Error(`Región inválida "${account.region}".`);
 		const entries = await riotClient.getLeagueEntriesByPuuid(account.puuid, account.region, priority);
 		const solo = entries.find((entry) => entry.queueType === QUEUES.SOLO);
+		const rankHistory = [QUEUES.SOLO, QUEUES.FLEX].map((queue) => {
+			const entry = entries.find((candidate) => candidate.queueType === queue);
+			return {
+				queue,
+				observed: entry
+					? {
+							tier: entry.tier,
+							division: entry.rank,
+							lp: entry.leaguePoints,
+							wins: entry.wins,
+							losses: entry.losses
+						}
+					: null
+			};
+		});
 		// normalizeEloTier devuelve la key de ELO_TIERS (Title Case), que es la misma que guarda GuildRole.
 		const tier = solo ? (normalizeEloTier(solo.tier) ?? 'Unranked') : 'Unranked';
-		return { ok: true, tier, riotTier: solo?.tier ?? 'none', division: solo?.rank ?? null, lp: solo?.leaguePoints, wins: solo?.wins ?? 0, losses: solo?.losses ?? 0 };
+		return {
+			ok: true,
+			tier,
+			riotTier: solo?.tier ?? 'none',
+			division: solo?.rank ?? null,
+			lp: solo?.leaguePoints,
+			wins: solo?.wins ?? 0,
+			losses: solo?.losses ?? 0,
+			rankHistory
+		};
 	} catch (error) {
 		return { ok: false, error };
 	}
+}
+
+async function saveRankSnapshots(
+	puuid: string,
+	account: RiotAccount,
+	snapshots: Array<{ queue: string; observed: RankObservation | null }>
+): Promise<void> {
+	await Promise.all(
+		snapshots.map(({ queue, observed }) =>
+			recordRankHistory(puuid, observed, queue).catch((error: unknown) =>
+				logger.warn(`No pude guardar el historial ${queue} de ${account.gameName}#${account.tagLine}.`, error)
+			)
+		)
+	);
 }
 
 /**
@@ -74,9 +123,21 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 
 	if (!account) return result;
 
+	let eloLookup: Promise<EloLookup> | null = null;
+	const getElo = (): Promise<EloLookup> => (eloLookup ??= lookupSoloTier(account, priority));
+	const requestedElo = (): Promise<EloLookup> | null => eloLookup;
+
 	const guildRecords = await container.prisma.guild.findMany(options.guildId ? { where: { id: options.guildId } } : undefined);
 
-	if (guildRecords.length === 0) return result;
+	if (guildRecords.length === 0) {
+		const elo = await getElo();
+		if (elo.ok) await saveRankSnapshots(puuid, account, elo.rankHistory);
+		else {
+			result.eloFailed = true;
+			logger.warn(`No pude consultar el rango de ${account.gameName}#${account.tagLine}.`, elo.error);
+		}
+		return result;
+	}
 
 	const [masteries, matches] = await Promise.all([
 		container.prisma.championMastery.findMany({
@@ -128,12 +189,6 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 			}
 		})
 	]);
-
-	// El rango se consulta una sola vez por cuenta y solo si hace falta (hay al menos un servidor donde está la persona).
-	let eloLookup: Promise<EloLookup> | null = null;
-	const getElo = (): Promise<EloLookup> => (eloLookup ??= lookupSoloTier(account, priority));
-	// TypeScript no ve las asignaciones hechas dentro de getElo: se lee por función para que no lo dé por `null`.
-	const requestedElo = (): Promise<EloLookup> | null => eloLookup;
 
 	// Servidores donde está la persona: ahí se publican los avisos (rachas, subidas de elo, peaks).
 	const presentGuilds: Guild[] = [];
@@ -257,13 +312,11 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	// el estado que se compara es global, así que una revisión de un solo servidor se comería avisos de los demás.
 	const eloRequest = requestedElo();
 
-	// Foto del rango (solo si cambió algo): de ahí sale el rango final de cada season. Es global, no depende del servidor.
+	// Fotos de Solo/Duo y Flex (solo si algo cambió); el cierre de season sigue usando Solo/Duo.
 	if (eloRequest) {
 		const elo = await eloRequest;
 		if (elo.ok) {
-			const observed: RankObservation | null =
-				elo.riotTier === 'none' ? null : { tier: elo.riotTier, division: elo.division ?? '', lp: elo.lp ?? 0, wins: elo.wins, losses: elo.losses };
-			await recordRankHistory(puuid, observed).catch((error: unknown) => logger.warn(`No pude guardar el historial de rango de ${account.gameName}#${account.tagLine}.`, error));
+			await saveRankSnapshots(puuid, account, elo.rankHistory);
 		}
 	}
 
@@ -271,7 +324,9 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 		const elo = await eloRequest;
 		if (elo.ok) {
 			const rank = elo.riotTier === 'none' ? null : { tier: elo.riotTier, division: elo.division, lp: elo.lp ?? 0 };
-			await observePlayer(account, rank, presentGuilds).catch((error: unknown) => logger.warn(`No pude revisar los avisos de ${account.gameName}#${account.tagLine}.`, error));
+			await observePlayer(account, rank, presentGuilds).catch((error: unknown) =>
+				logger.warn(`No pude revisar los avisos de ${account.gameName}#${account.tagLine}.`, error)
+			);
 		}
 	}
 
@@ -307,12 +362,7 @@ function reportEloFailure(account: RiotAccount, guildId: string, error: unknown)
  * Deja a la persona con el rol de elo que le corresponde y sin los demás.
  * Devuelve `true` si cambió de elo (para los logs y el resumen del cron).
  */
-async function syncEloRoles(
-	guild: Guild,
-	member: GuildMember,
-	account: RiotAccount,
-	elo: Extract<EloLookup, { ok: true }>
-): Promise<boolean> {
+async function syncEloRoles(guild: Guild, member: GuildMember, account: RiotAccount, elo: Extract<EloLookup, { ok: true }>): Promise<boolean> {
 	const currentTier = elo.tier;
 
 	logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} (${account.puuid}) - Riot tier: ${elo.riotTier} → normalized: ${currentTier}`);
@@ -332,10 +382,11 @@ async function syncEloRoles(
 		logger.warn(`[ELO Sync] Role ${currentTier} not found in guild ${guild.id}; corré /setup para crearlo.`);
 	}
 
-	const previousTier = ELO_TIER_KEYS.find((tier) => {
-		const role = roleByTier.get(tier);
-		return role ? member.roles.cache.has(role.id) : false;
-	}) ?? null;
+	const previousTier =
+		ELO_TIER_KEYS.find((tier) => {
+			const role = roleByTier.get(tier);
+			return role ? member.roles.cache.has(role.id) : false;
+		}) ?? null;
 
 	logger.debug(`[ELO Sync] Target tier: ${currentTier}, Previous: ${previousTier ?? 'none'}`);
 
@@ -351,7 +402,9 @@ async function syncEloRoles(
 				reason: `ELO sync: ${previousTier ?? 'none'} → ${currentTier}`,
 				triggeredBy: 'AUTO'
 			});
-			logger.info(`[ELO Sync] ${account.gameName}#${account.tagLine}: ${shouldHave ? 'ADDED' : 'REMOVED'} role ${tier} (target: ${currentTier})`);
+			logger.info(
+				`[ELO Sync] ${account.gameName}#${account.tagLine}: ${shouldHave ? 'ADDED' : 'REMOVED'} role ${tier} (target: ${currentTier})`
+			);
 		}
 	}
 
@@ -397,9 +450,7 @@ function detectLane(
 		}
 	}
 
-	const best = LANE_KEYS
-		.map((key) => [key, counts[key]] as const)
-		.sort((a, b) => b[1] - a[1])[0];
+	const best = LANE_KEYS.map((key) => [key, counts[key]] as const).sort((a, b) => b[1] - a[1])[0];
 
 	const validGames = LANE_KEYS.reduce((total, key) => total + counts[key], 0);
 

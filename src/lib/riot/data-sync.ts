@@ -1,4 +1,3 @@
-
 import { container } from '@sapphire/framework';
 import { createLogger } from '../logger.js';
 import type { RiotAccount } from '../../generated/prisma/client.js';
@@ -10,6 +9,13 @@ import { isArenaMatch } from '../profile/stats.js';
 import { RiotApiError, riotClient } from './client.js';
 import { getQueueLabel } from './queue-labels.js';
 import type { RiotRequestPriority } from './request-queue.js';
+import { extractTimelineRecords, InvalidTimelineStorageError } from './timeline-storage.js';
+import {
+	enqueueBehaviorBackfillPage,
+	enqueueBehaviorForMatch,
+	processOnePlayerBehavior,
+	summarizePlayerBehaviorBackfill
+} from './behavior-storage.js';
 
 const logger = createLogger('riot.data-sync');
 /**
@@ -29,12 +35,19 @@ const BACKFILL_PAGE_SIZE = 25;
 const BACKFILL_RUN_BUDGET_MS = 4 * 60 * 1_000;
 /** Pacing: 2 s per Riot request (~30/min) so the backfill never uses the whole key and commands stay responsive. */
 const BACKFILL_MS_PER_REQUEST = 2_000;
-/** Cuántas veces se intenta una página del backfill cuando fallan solo algunas partidas, antes de seguir sin ellas. */
-const BACKFILL_MAX_PAGE_ATTEMPTS = 3;
+const MAX_BEHAVIOR_JOBS_PER_RUN = 25;
+const TIMELINE_DB_BATCH_SIZE = 30;
+const TIMELINE_RETRY_BASE_MS = 60_000;
+const TIMELINE_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
+const TIMELINE_DATA_RETRY_BASE_MS = 60_000;
+const TIMELINE_DATA_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
+const MATCH_DATA_RETRY_BASE_MS = 60_000;
+const MATCH_DATA_RETRY_MAX_MS = 7 * 24 * 60 * 60_000;
 /** Partidas que ya se volvieron a pedir en esta ejecución (por falta de puesto en Arena o de runas), para no repetirlo en cada sincronización. */
 const arenaPlacementRetried = new Set<string>();
-/** Intentos por página (`puuid:offset`). Vive en memoria: si el bot se reinicia, se empieza de cero. */
-const backfillPageAttempts = new Map<string, number>();
+const inFlightTimelineMatches = new Set<string>();
+const inFlightTimelineData = new Set<string>();
+const inFlightMatchDetails = new Map<string, Promise<boolean>>();
 
 export interface SyncSummary {
 	accounts: number;
@@ -51,16 +64,11 @@ export async function syncChampionMasteries(): Promise<string> {
 
 	for (const account of accounts) {
 		if (!isRegion(account.region)) {
-			logger.warn(
-				`Skipping mastery sync for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`
-			);
+			logger.warn(`Skipping mastery sync for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`);
 			continue;
 		}
 
-		if (
-			account.masterySyncedAt &&
-			Date.now() - account.masterySyncedAt.getTime() < MASTERY_TTL_MS
-		) {
+		if (account.masterySyncedAt && Date.now() - account.masterySyncedAt.getTime() < MASTERY_TTL_MS) {
 			continue;
 		}
 
@@ -70,10 +78,7 @@ export async function syncChampionMasteries(): Promise<string> {
 			summary.updated++;
 		} catch (error) {
 			summary.errors++;
-			logger.warn(
-				`Champion mastery sync failed for ${account.gameName}#${account.tagLine}.`,
-				error
-			);
+			logger.warn(`Champion mastery sync failed for ${account.gameName}#${account.tagLine}.`, error);
 		}
 	}
 
@@ -134,16 +139,11 @@ export async function syncMatchHistory(): Promise<string> {
 
 	for (const account of accounts) {
 		if (!isRegion(account.region)) {
-			logger.warn(
-				`Skipping match sync for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`
-			);
+			logger.warn(`Skipping match sync for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`);
 			continue;
 		}
 
-		if (
-			account.matchesSyncedAt &&
-			Date.now() - account.matchesSyncedAt.getTime() < MATCH_TTL_MS
-		) {
+		if (account.matchesSyncedAt && Date.now() - account.matchesSyncedAt.getTime() < MATCH_TTL_MS) {
 			continue;
 		}
 
@@ -162,12 +162,7 @@ const inFlightMatchSync = new Map<string, Promise<MatchSyncResult>>();
  * Safe to call from the cron job and from commands at the same time: concurrent calls for the same account share one run.
  * Pass `count` for a quick on-demand refresh; it never marks the initial backfill as done.
  */
-export function syncAccountMatches(
-	account: RiotAccount,
-	region: Region,
-	priority: RiotRequestPriority,
-	count?: number
-): Promise<MatchSyncResult> {
+export function syncAccountMatches(account: RiotAccount, region: Region, priority: RiotRequestPriority, count?: number): Promise<MatchSyncResult> {
 	const running = inFlightMatchSync.get(account.puuid);
 	if (running) return running;
 
@@ -186,17 +181,14 @@ type MatchOutcome = 'stored' | 'completed' | 'present' | 'missing';
  * - `completed`: was stored before spells/CS were saved; now filled in.
  * - `missing`: Riot lists the id but the match no longer exists (404). It is skipped, not an error.
  */
-async function ingestMatch(
-	account: RiotAccount,
-	region: Region,
-	matchId: string,
-	priority: RiotRequestPriority
-): Promise<MatchOutcome> {
+async function ingestMatch(account: RiotAccount, region: Region, matchId: string, priority: RiotRequestPriority): Promise<MatchOutcome> {
 	const existing = await container.prisma.matchRecord.findUnique({
 		where: { matchId },
 		select: {
 			queueId: true,
 			gameMode: true,
+			rawMatchStatus: true,
+			rawMatchJson: true,
 			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true, placement: true, perksJson: true } }
 		}
 	});
@@ -206,11 +198,18 @@ async function ingestMatch(
 	// Lo mismo con las runas, que antes no se guardaban: las partidas viejas se completan al pasar por la sincronización o el backfill.
 	const missingArenaPlacement =
 		existing !== null &&
-		((isArenaMatch(existing.queueId, existing.gameMode) && existing.participants[0]?.placement == null) || existing.participants[0]?.perksJson == null) &&
+		((isArenaMatch(existing.queueId, existing.gameMode) && existing.participants[0]?.placement == null) ||
+			existing.participants[0]?.perksJson == null) &&
 		!arenaPlacementRetried.has(matchId);
 
 	// Matches stored before summoner spells and CS were saved are fetched once more to complete them.
-	if (existing && existing.participants[0]?.summoner1Id != null && !missingArenaPlacement) {
+	if (
+		existing &&
+		existing.participants[0]?.summoner1Id != null &&
+		!missingArenaPlacement &&
+		existing.rawMatchJson !== null &&
+		existing.rawMatchStatus === 'available'
+	) {
 		return 'present';
 	}
 
@@ -219,37 +218,48 @@ async function ingestMatch(
 		arenaPlacementRetried.add(matchId);
 	}
 
-	let details: Awaited<ReturnType<typeof riotClient.getMatchDetails>>;
 	try {
-		details = await riotClient.getMatchDetails(matchId, region, priority);
+		const wasCreated = await fetchAndPersistMatch(matchId, region, priority);
+		return wasCreated ? 'stored' : 'completed';
 	} catch (error) {
 		if (error instanceof RiotApiError && error.kind === 'NOT_FOUND') {
 			return 'missing';
 		}
 		throw error;
 	}
+}
 
-	// Riot assigns the literal PUUID "BOT" to bot participants.
-	// Since every bot shares that identifier, they cannot be
-	// represented individually with the current database constraint.
-	const botParticipants = details.participants.filter((participant) => participant.puuid === 'BOT');
-	const realParticipants = details.participants.filter((participant) => participant.puuid !== 'BOT');
+function fetchAndPersistMatch(matchId: string, region: Region, priority: RiotRequestPriority): Promise<boolean> {
+	const running = inFlightMatchDetails.get(matchId);
+	if (running) return running;
 
-	if (botParticipants.length > 0) {
-		logger.debug(`Skipping ${botParticipants.length} bot participants in match ${matchId}.`);
-	}
+	const job = (async () => {
+		const details = await riotClient.getMatchDetails(matchId, region, priority);
+		// Riot assigns the literal PUUID "BOT" to bot participants.
+		// Since every bot shares that identifier, they cannot be
+		// represented individually with the current database constraint.
+		const botParticipants = details.participants.filter((participant) => participant.puuid === 'BOT');
+		const realParticipants = details.participants.filter((participant) => participant.puuid !== 'BOT');
 
-	const participantIds = realParticipants.map((participant) => participant.puuid);
-	const uniqueParticipantIds = new Set(participantIds);
+		if (botParticipants.length > 0) {
+			logger.debug(`Skipping ${botParticipants.length} bot participants in match ${matchId}.`);
+		}
 
-	if (uniqueParticipantIds.size !== participantIds.length) {
-		logger.warn(`Duplicate player PUUIDs in match ${matchId}: ${participantIds.length - uniqueParticipantIds.size} duplicates.`);
-	}
+		const participantIds = realParticipants.map((participant) => participant.puuid);
+		const uniqueParticipantIds = new Set(participantIds);
 
-	const participantsByPuuid = new Map(realParticipants.map((participant) => [participant.puuid, participant]));
-	const wasCreated = await persistMatch(details, account.region, [...participantsByPuuid.values()]);
+		if (uniqueParticipantIds.size !== participantIds.length) {
+			logger.warn(`Duplicate player PUUIDs in match ${matchId}: ${participantIds.length - uniqueParticipantIds.size} duplicates.`);
+		}
 
-	return wasCreated ? 'stored' : 'completed';
+		const participantsByPuuid = new Map(realParticipants.map((participant) => [participant.puuid, participant]));
+		return persistMatch(details, region, [...participantsByPuuid.values()]);
+	})().finally(() => {
+		inFlightMatchDetails.delete(matchId);
+	});
+
+	inFlightMatchDetails.set(matchId, job);
+	return job;
 }
 
 async function runAccountMatchSync(
@@ -322,6 +332,7 @@ export interface BackfillPageResult {
 	/** The account with its updated progress. */
 	account: RiotAccount;
 	stored: number;
+	detailsFetched: number;
 	errors: number;
 	/** Riot requests made by this page (the match list plus every match detail). */
 	requests: number;
@@ -346,6 +357,7 @@ export async function backfillAccountMatches(
 	const idle = (overrides: Partial<BackfillPageResult> = {}): BackfillPageResult => ({
 		account,
 		stored: 0,
+		detailsFetched: 0,
 		errors: 0,
 		requests: 0,
 		done: account.matchHistoryBackfillComplete,
@@ -366,7 +378,9 @@ export async function backfillAccountMatches(
 
 	let ids: string[];
 	try {
-		const listing = await withFreshPuuid(account, region, (candidate) => riotClient.getMatchIdsByPuuid(candidate.puuid, region, pageSize, priority, offset));
+		const listing = await withFreshPuuid(account, region, (candidate) =>
+			riotClient.getMatchIdsByPuuid(candidate.puuid, region, pageSize, priority, offset)
+		);
 		account = listing.account;
 		ids = listing.value;
 	} catch (error) {
@@ -375,6 +389,7 @@ export async function backfillAccountMatches(
 	}
 
 	let stored = 0;
+	let detailsFetched = 0;
 	let errors = 0;
 	let requests = 1;
 
@@ -383,6 +398,7 @@ export async function backfillAccountMatches(
 			const outcome = await ingestMatch(account, region, matchId, priority);
 			if (outcome !== 'present') requests++;
 			if (outcome === 'stored') stored++;
+			if (outcome === 'stored' || outcome === 'completed') detailsFetched++;
 		} catch (error) {
 			errors++;
 			requests++;
@@ -390,23 +406,10 @@ export async function backfillAccountMatches(
 		}
 	}
 
-	// If the whole page failed (outage, rate limit) progress is kept as is and the page is retried on the next run.
-	if (ids.length > 0 && errors === ids.length) {
-		return idle({ errors, requests });
-	}
-
-	// Si fallaron solo algunas partidas, la página se reintenta unas veces (las que ya se guardaron no cuestan requests)
-	// para no dejar huecos en el historial; si una sigue fallando, se sigue sin ella para no trabar el backfill.
-	const retryKey = `${account.puuid}:${offset}`;
+	// Keep the persisted offset on any failure; successful matches are already stored and are cheap to skip next time.
 	if (errors > 0) {
-		const attempts = (backfillPageAttempts.get(retryKey) ?? 0) + 1;
-		if (attempts < BACKFILL_MAX_PAGE_ATTEMPTS) {
-			backfillPageAttempts.set(retryKey, attempts);
-			return idle({ stored, errors, requests });
-		}
-		logger.warn(`Backfill: ${errors} partidas de ${account.gameName}#${account.tagLine} (offset ${offset}) siguen fallando tras ${attempts} intentos; se sigue sin ellas.`);
+		return idle({ stored, detailsFetched, errors, requests });
 	}
-	backfillPageAttempts.delete(retryKey);
 
 	const nextOffset = offset + ids.length;
 	const done = ids.length < pageSize || nextOffset >= MATCH_BACKFILL_TARGET;
@@ -417,7 +420,7 @@ export async function backfillAccountMatches(
 				data: { matchHistoryBackfillOffset: nextOffset }
 			});
 
-	return { account: updated, stored, errors, requests, done, skipped: false };
+	return { account: updated, stored, detailsFetched, errors, requests, done, skipped: false };
 }
 
 function markBackfillFinished(account: RiotAccount, offset: number): Promise<RiotAccount> {
@@ -445,45 +448,296 @@ export async function syncMatchBackfill(options: { msPerRequest?: number; budget
 		where: { matchHistoryBackfillComplete: false },
 		orderBy: [{ matchHistoryBackfillOffset: 'asc' }, { linkedAt: 'asc' }]
 	});
-	if (pending.length === 0) return 'Nothing to backfill';
-
 	const queue = [...pending];
 	let pages = 0;
 	let stored = 0;
 	let errors = 0;
 	let completed = 0;
+	let matchDetailsFetched = 0;
+	let matchDetailsUnavailable = 0;
+	let matchDetailErrors = 0;
+	let timelinesFetched = 0;
+	let timelinesUnavailable = 0;
+	let timelineErrors = 0;
+	let timelineDataProcessed = 0;
+	let timelineDataErrors = 0;
+	let behaviorQueued = 0;
+	let behaviorAnalyzed = 0;
+	let behaviorErrors = 0;
 
-	while (queue.length > 0 && Date.now() < deadline) {
-		const account = queue.shift()!;
-
-		if (!isRegion(account.region)) {
-			logger.warn(`Skipping backfill for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`);
-			continue;
-		}
-
+	while (Date.now() < deadline) {
 		const startedAt = Date.now();
-		const result = await backfillAccountMatches(account, account.region);
-		if (result.skipped) continue;
+		let requests = 0;
+		let didWork = false;
 
-		pages++;
-		stored += result.stored;
-		errors += result.errors;
+		const account = queue.shift();
+		if (account) {
+			didWork = true;
+			if (!isRegion(account.region)) {
+				logger.warn(`Skipping backfill for ${account.gameName}#${account.tagLine}: invalid region "${account.region}".`);
+			} else {
+				const result = await backfillAccountMatches(account, account.region);
+				if (!result.skipped) {
+					pages++;
+					stored += result.stored;
+					matchDetailsFetched += result.detailsFetched;
+					errors += result.errors;
+					requests += result.requests;
 
-		if (result.done) {
-			completed++;
-			logger.info(
-				`Backfill complete for ${account.gameName}#${account.tagLine}: ${result.account.matchHistoryBackfillOffset} matches scanned.`
-			);
-		} else if (result.account.matchHistoryBackfillOffset > account.matchHistoryBackfillOffset) {
-			// Only accounts that made progress go back to the end of the line.
-			queue.push(result.account);
+					if (result.done) {
+						completed++;
+						logger.info(
+							`Backfill complete for ${account.gameName}#${account.tagLine}: ${result.account.matchHistoryBackfillOffset} matches scanned.`
+						);
+					} else if (result.account.matchHistoryBackfillOffset > account.matchHistoryBackfillOffset) {
+						// Only accounts that made progress go back to the end of the line.
+						queue.push(result.account);
+					}
+				}
+			}
 		}
 
-		const wait = result.requests * msPerRequest - (Date.now() - startedAt);
+		if (Date.now() < deadline) {
+			const matchDetails = await backfillOnePendingMatchDetails();
+			if (matchDetails.processed) {
+				didWork = true;
+				requests++;
+				if (matchDetails.status === 'available') matchDetailsFetched++;
+				else if (matchDetails.status === 'unavailable') matchDetailsUnavailable++;
+				else matchDetailErrors++;
+			}
+		}
+
+		if (Date.now() < deadline) {
+			const timeline = await backfillOnePendingTimeline();
+			if (timeline.processed) {
+				didWork = true;
+				requests++;
+				if (timeline.status === 'available') timelinesFetched++;
+				else if (timeline.status === 'unavailable') timelinesUnavailable++;
+				else timelineErrors++;
+			}
+		}
+
+		if (Date.now() < deadline) {
+			const timelineData = await backfillOnePendingTimelineData();
+			if (timelineData.processed) {
+				didWork = true;
+				if (timelineData.status === 'available') timelineDataProcessed++;
+				else timelineDataErrors++;
+			}
+		}
+
+		if (Date.now() < deadline) {
+			const behaviorQueue = await enqueueBehaviorBackfillPage();
+			if (behaviorQueue.processed) {
+				didWork = true;
+				behaviorQueued += behaviorQueue.queued ?? 0;
+			}
+		}
+
+		if (Date.now() < deadline && behaviorAnalyzed + behaviorErrors < MAX_BEHAVIOR_JOBS_PER_RUN) {
+			const behavior = await processOnePlayerBehavior();
+			if (behavior.processed) {
+				didWork = true;
+				if (behavior.status === 'available') behaviorAnalyzed++;
+				else behaviorErrors++;
+			}
+		}
+
+		if (!didWork) break;
+
+		const wait = requests * msPerRequest - (Date.now() - startedAt);
 		if (wait > 0 && Date.now() + wait < deadline) await sleep(wait);
 	}
 
-	return `${stored} matches stored · ${pages} pages · ${completed} accounts completed · ${queue.length} pending · ${errors} errors`;
+	return `${stored} matches stored · ${matchDetailsFetched} match payloads refreshed · ${matchDetailsUnavailable} match payloads unavailable · ${matchDetailErrors} match payload errors · ${timelinesFetched} timelines stored · ${timelineDataProcessed} timelines indexed with coordinates/events · ${timelinesUnavailable} timelines unavailable · ${behaviorQueued} player behaviors queued · ${behaviorAnalyzed} analyzed · ${behaviorErrors} retries · ${pages} pages · ${completed} accounts completed · ${queue.length} accounts pending · ${errors} match errors · ${timelineErrors} timeline errors · ${timelineDataErrors} timeline indexing errors · behavior queue: ${await summarizePlayerBehaviorBackfill()}`;
+}
+
+async function backfillOnePendingMatchDetails(): Promise<{
+	processed: boolean;
+	status?: 'available' | 'unavailable' | 'retry';
+}> {
+	const now = new Date();
+	const candidates = await container.prisma.matchRecord.findMany({
+		where: {
+			OR: [{ rawMatchStatus: 'pending' }, { rawMatchStatus: 'retry', rawMatchNextAttemptAt: { lte: now } }]
+		},
+		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
+		take: 20,
+		select: { matchId: true, region: true, rawMatchAttempts: true }
+	});
+	const match = candidates.find((candidate) => !inFlightMatchDetails.has(candidate.matchId));
+	if (!match) return { processed: false };
+
+	const attempts = match.rawMatchAttempts + 1;
+	await container.prisma.matchRecord.update({
+		where: { matchId: match.matchId },
+		data: { rawMatchAttempts: attempts, rawMatchLastAttemptAt: now }
+	});
+
+	try {
+		if (!isRegion(match.region)) throw new Error(`Invalid stored region "${match.region}".`);
+		await fetchAndPersistMatch(match.matchId, match.region, 'background');
+		return { processed: true, status: 'available' };
+	} catch (error) {
+		const unavailable = (error instanceof RiotApiError && error.kind === 'NOT_FOUND') || !isRegion(match.region);
+		const detail =
+			error instanceof RiotApiError
+				? `${error.kind}${error.status ? ` (HTTP ${error.status})` : ''}`
+				: error instanceof Error
+					? error.message
+					: String(error);
+		const retryDelay = Math.min(MATCH_DATA_RETRY_MAX_MS, MATCH_DATA_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: {
+				rawMatchStatus: unavailable ? 'unavailable' : 'retry',
+				rawMatchNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
+				rawMatchLastError: detail.slice(0, 500),
+				...(unavailable && { timelineStatus: 'unavailable', timelineNextAttemptAt: null, timelineLastError: detail.slice(0, 500) })
+			}
+		});
+		if (!unavailable) logger.warn(`Match payload backfill failed for ${match.matchId}; retry scheduled.`, error);
+		return { processed: true, status: unavailable ? 'unavailable' : 'retry' };
+	}
+}
+
+async function backfillOnePendingTimeline(): Promise<{ processed: boolean; status?: 'available' | 'unavailable' | 'retry' }> {
+	const now = new Date();
+	const candidates = await container.prisma.matchRecord.findMany({
+		where: {
+			rawMatchStatus: 'available',
+			OR: [{ timelineStatus: 'pending' }, { timelineStatus: 'retry', timelineNextAttemptAt: { lte: now } }]
+		},
+		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
+		take: 20,
+		select: { matchId: true, region: true, timelineAttempts: true, timelineJson: true }
+	});
+	const match = candidates.find((candidate) => !inFlightTimelineMatches.has(candidate.matchId));
+	if (!match) return { processed: false };
+
+	inFlightTimelineMatches.add(match.matchId);
+	const attempts = match.timelineAttempts + 1;
+	try {
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: { timelineAttempts: attempts, timelineLastAttemptAt: now }
+		});
+
+		if (!isRegion(match.region)) throw new Error(`Invalid stored region "${match.region}".`);
+		const timeline = await riotClient.getMatchTimeline(match.matchId, match.region, 'background');
+		if (timeline.matchId !== match.matchId) throw new Error(`Timeline match ID did not match "${match.matchId}".`);
+
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: {
+				timelineJson: timeline.rawJson,
+				timelineStatus: 'available',
+				timelineNextAttemptAt: null,
+				timelineFetchedAt: new Date(),
+				timelineLastError: null,
+				timelineDataStatus: 'pending',
+				timelineDataNextAttemptAt: null
+			}
+		});
+		return { processed: true, status: 'available' };
+	} catch (error) {
+		const unavailable = (error instanceof RiotApiError && error.kind === 'NOT_FOUND') || !isRegion(match.region);
+		const detail =
+			error instanceof RiotApiError
+				? `${error.kind}${error.status ? ` (HTTP ${error.status})` : ''}`
+				: error instanceof Error
+					? error.message
+					: String(error);
+		const retryDelay = Math.min(TIMELINE_RETRY_MAX_MS, TIMELINE_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: {
+				timelineStatus: unavailable ? 'unavailable' : 'retry',
+				timelineNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
+				timelineLastError: detail.slice(0, 500),
+				...(unavailable && match.timelineJson === null
+					? {
+							timelineDataStatus: 'unavailable',
+							timelineDataNextAttemptAt: null,
+							timelineDataLastError: detail.slice(0, 500)
+						}
+					: {})
+			}
+		});
+		if (!unavailable) logger.warn(`Timeline backfill failed for ${match.matchId}; retry scheduled.`, error);
+		return { processed: true, status: unavailable ? 'unavailable' : 'retry' };
+	} finally {
+		inFlightTimelineMatches.delete(match.matchId);
+	}
+}
+
+async function backfillOnePendingTimelineData(): Promise<{ processed: boolean; status?: 'available' | 'unavailable' | 'retry' }> {
+	const now = new Date();
+	const candidates = await container.prisma.matchRecord.findMany({
+		where: {
+			timelineJson: { not: null },
+			OR: [{ timelineDataStatus: 'pending' }, { timelineDataStatus: 'retry', timelineDataNextAttemptAt: { lte: now } }]
+		},
+		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
+		take: 20,
+		select: { matchId: true, timelineJson: true, timelineDataAttempts: true }
+	});
+	const match = candidates.find((candidate) => !inFlightTimelineData.has(candidate.matchId));
+	if (!match || match.timelineJson === null) return { processed: false };
+
+	inFlightTimelineData.add(match.matchId);
+	const attempts = match.timelineDataAttempts + 1;
+	try {
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: { timelineDataAttempts: attempts, timelineDataLastAttemptAt: now }
+		});
+
+		const { positions, events } = extractTimelineRecords(match.matchId, match.timelineJson);
+		await container.prisma.$transaction(async (tx) => {
+			await tx.matchTimelinePosition.deleteMany({ where: { matchId: match.matchId } });
+			await tx.matchTimelineEvent.deleteMany({ where: { matchId: match.matchId } });
+
+			for (let offset = 0; offset < positions.length; offset += TIMELINE_DB_BATCH_SIZE) {
+				await tx.matchTimelinePosition.createMany({ data: positions.slice(offset, offset + TIMELINE_DB_BATCH_SIZE) });
+			}
+			for (let offset = 0; offset < events.length; offset += TIMELINE_DB_BATCH_SIZE) {
+				await tx.matchTimelineEvent.createMany({ data: events.slice(offset, offset + TIMELINE_DB_BATCH_SIZE) });
+			}
+
+			await tx.matchRecord.update({
+				where: { matchId: match.matchId },
+				data: {
+					timelineDataStatus: 'available',
+					timelineDataNextAttemptAt: null,
+					timelineDataProcessedAt: new Date(),
+					timelineDataLastError: null
+				}
+			});
+		});
+		return { processed: true, status: 'available' };
+	} catch (error) {
+		const invalidData = error instanceof InvalidTimelineStorageError;
+		const detail = error instanceof Error ? error.message : String(error);
+		const retryDelay = Math.min(TIMELINE_DATA_RETRY_MAX_MS, TIMELINE_DATA_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
+		await container.prisma.matchRecord.update({
+			where: { matchId: match.matchId },
+			data: {
+				timelineDataStatus: invalidData ? 'unavailable' : 'retry',
+				timelineDataNextAttemptAt: invalidData ? null : new Date(Date.now() + retryDelay),
+				timelineDataLastError: detail.slice(0, 500)
+			}
+		});
+		logger.warn(
+			`Timeline indexing ${invalidData ? 'unavailable' : 'failed'} for ${match.matchId}${invalidData ? '.' : '; retry scheduled.'}`,
+			error
+		);
+		return { processed: true, status: invalidData ? 'unavailable' : 'retry' };
+	} finally {
+		inFlightTimelineData.delete(match.matchId);
+	}
 }
 
 async function persistMatch(
@@ -511,9 +765,29 @@ async function persistMatch(
 				mapId: details.mapId ?? null,
 				gameStartTimestamp: new Date(details.gameStartTimestamp),
 				gameDuration: details.gameDuration,
-				gameVersion: details.gameVersion ?? null
+				gameVersion: details.gameVersion ?? null,
+				rawMatchJson: details.rawJson,
+				rawMatchStatus: 'available',
+				rawMatchNextAttemptAt: null,
+				rawMatchFetchedAt: new Date(),
+				rawMatchLastError: null
 			},
-			update: {}
+			update: {
+				region,
+				queueId: details.queueId,
+				queueLabel: getQueueLabel(details.queueId),
+				gameMode: details.gameMode,
+				gameType: details.gameType ?? null,
+				mapId: details.mapId ?? null,
+				gameStartTimestamp: new Date(details.gameStartTimestamp),
+				gameDuration: details.gameDuration,
+				gameVersion: details.gameVersion ?? null,
+				rawMatchJson: details.rawJson,
+				rawMatchStatus: 'available',
+				rawMatchNextAttemptAt: null,
+				rawMatchFetchedAt: new Date(),
+				rawMatchLastError: null
+			}
 		});
 
 		for (const participant of participants) {
@@ -534,14 +808,12 @@ async function persistMatch(
 			});
 		}
 
+		await enqueueBehaviorForMatch(tx, details.matchId);
 		return wasCreated;
 	});
 }
 
-async function persistMasteries(
-	puuid: string,
-	masteries: RiotChampionMastery[]
-): Promise<void> {
+async function persistMasteries(puuid: string, masteries: RiotChampionMastery[]): Promise<void> {
 	const data = masteries.map((mastery) => ({
 		puuid,
 		championId: mastery.championId,
@@ -566,6 +838,7 @@ async function persistMasteries(
 function toParticipantCreateData(participant: RiotMatchParticipant) {
 	return {
 		puuid: participant.puuid,
+		participantId: participant.participantId ?? null,
 		summonerName: participant.summonerName ?? null,
 		riotIdGameName: participant.riotIdGameName ?? null,
 		riotIdTagLine: participant.riotIdTagline ?? null,
@@ -579,8 +852,37 @@ function toParticipantCreateData(participant: RiotMatchParticipant) {
 		deaths: participant.deaths,
 		assists: participant.assists,
 		champLevel: participant.champLevel ?? null,
+		champExperience: participant.champExperience ?? null,
 		totalDamageDealtToChampions: participant.totalDamageDealtToChampions ?? null,
+		totalDamageDealt: participant.totalDamageDealt ?? null,
+		damageDealtToBuildings: participant.damageDealtToBuildings ?? null,
+		damageDealtToObjectives: participant.damageDealtToObjectives ?? null,
+		damageDealtToTurrets: participant.damageDealtToTurrets ?? null,
 		visionScore: participant.visionScore ?? null,
+		damageSelfMitigated: participant.damageSelfMitigated ?? null,
+		totalUnitsHealed: participant.totalUnitsHealed ?? null,
+		totalDamageShieldedOnTeammates: participant.totalDamageShieldedOnTeammates ?? null,
+		totalTimeCCDealt: participant.totalTimeCCDealt ?? null,
+		timeCCingOthers: participant.timeCCingOthers ?? null,
+		totalTimeSpentDead: participant.totalTimeSpentDead ?? null,
+		longestTimeSpentLiving: participant.longestTimeSpentLiving ?? null,
+		goldSpent: participant.goldSpent ?? null,
+		turretTakedowns: participant.turretTakedowns ?? null,
+		inhibitorTakedowns: participant.inhibitorTakedowns ?? null,
+		baronTakedowns: participant.baronTakedowns ?? null,
+		dragonTakedowns: participant.dragonTakedowns ?? null,
+		firstBloodKill: participant.firstBloodKill ?? null,
+		firstBloodAssist: participant.firstBloodAssist ?? null,
+		doubleKills: participant.doubleKills ?? null,
+		tripleKills: participant.tripleKills ?? null,
+		quadraKills: participant.quadraKills ?? null,
+		pentaKills: participant.pentaKills ?? null,
+		largestKillingSpree: participant.largestKillingSpree ?? null,
+		largestMultiKill: participant.largestMultiKill ?? null,
+		killingSprees: participant.killingSprees ?? null,
+		challengesJson: participant.challenges ? JSON.stringify(participant.challenges) : null,
+		gameEndedInSurrender: participant.gameEndedInSurrender ?? null,
+		teamEarlySurrendered: participant.teamEarlySurrendered ?? null,
 		item0: participant.item0 ?? null,
 		item1: participant.item1 ?? null,
 		item2: participant.item2 ?? null,
@@ -609,12 +911,18 @@ function toParticipantCreateData(participant: RiotMatchParticipant) {
 
 /** Runas en forma compacta para guardar: árbol principal y secundario, las seis runas elegidas y los tres fragmentos. */
 export function compactPerks(perks: unknown): string {
-	const value = perks as { styles?: Array<{ description?: string; style?: number; selections?: Array<{ perk?: number }> }>; statPerks?: { offense?: number; flex?: number; defense?: number } } | undefined;
+	const value = perks as
+		| {
+				styles?: Array<{ description?: string; style?: number; selections?: Array<{ perk?: number }> }>;
+				statPerks?: { offense?: number; flex?: number; defense?: number };
+		  }
+		| undefined;
 	if (!value || !Array.isArray(value.styles) || value.styles.length === 0) return '';
 
 	const primary = value.styles.find((style) => style.description === 'primaryStyle') ?? value.styles[0];
 	const secondary = value.styles.find((style) => style.description === 'subStyle') ?? value.styles[1];
-	const ids = (style: typeof primary) => (style?.selections ?? []).map((selection) => selection.perk).filter((id): id is number => Number.isInteger(id));
+	const ids = (style: typeof primary) =>
+		(style?.selections ?? []).map((selection) => selection.perk).filter((id): id is number => Number.isInteger(id));
 	const shards = [value.statPerks?.offense, value.statPerks?.flex, value.statPerks?.defense].filter((id): id is number => Number.isInteger(id));
 
 	return JSON.stringify({ p: primary?.style ?? null, s: secondary?.style ?? null, k: [...ids(primary), ...ids(secondary)], x: shards });

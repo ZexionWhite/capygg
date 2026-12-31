@@ -8,20 +8,20 @@ datasource db {
 }
 
 model Guild {
-  id              String   @id
-  verifyChannelId String?
-  verifyMessageId String?
-  reportChannelId String?
+  id                     String   @id
+  verifyChannelId        String?
+  verifyMessageId        String?
+  reportChannelId        String?
   /// Canal donde se publican /lfg y /duo. Si es null se usa el canal donde se corre el comando.
-  lfgChannelId    String?
-  createdAt       DateTime @default(now())
-  autoReplyEnabled Boolean  @default(false)
+  lfgChannelId           String?
+  createdAt              DateTime @default(now())
+  autoReplyEnabled       Boolean  @default(false)
   /// Si el autoreply puede aislar (timeout) a quien insulta de verdad al bot. Solo tiene efecto con autoReplyEnabled.
-  autoReplyTimeouts Boolean @default(false)
+  autoReplyTimeouts      Boolean  @default(false)
   /// Canal donde el bot avisa rachas, subidas y bajadas de elo, peaks e hitos. Si es null no se avisa.
   notificationsChannelId String?
   /// Si, además de las respuestas por reglas, contesta una IA cuando lo mencionan (necesita autoReplyEnabled).
-  aiEnabled Boolean @default(false)
+  aiEnabled              Boolean  @default(false)
 }
 
 /// Lo último que el bot vio de cada cuenta, para avisar solo cuando algo cambia (rango, peak, hitos de LP, rachas).
@@ -97,21 +97,25 @@ model GuildRole {
 }
 
 model RiotAccount {
-  puuid          String   @id
-  discordId      String   @unique
-  gameName       String
-  tagLine        String
-  region         String
-  profileIconId  Int?
-  summonerLevel  Int?
-  linkedAt       DateTime @default(now())
-  masterySyncedAt DateTime?
-  rankSyncedAt DateTime?
-  matchesSyncedAt DateTime?
-  matchHistoryBackfilledAt DateTime?
-  matchHistoryBackfillOffset Int      @default(0)
-  matchHistoryBackfillComplete Boolean @default(false)
-  championMasteries ChampionMastery[]
+  puuid                        String            @id
+  discordId                    String            @unique
+  gameName                     String
+  tagLine                      String
+  region                       String
+  profileIconId                Int?
+  summonerLevel                Int?
+  linkedAt                     DateTime          @default(now())
+  masterySyncedAt              DateTime?
+  rankSyncedAt                 DateTime?
+  matchesSyncedAt              DateTime?
+  matchHistoryBackfilledAt     DateTime?
+  matchHistoryBackfillOffset   Int               @default(0)
+  matchHistoryBackfillComplete Boolean           @default(false)
+  behaviorBackfillOffset       Int               @default(0)
+  behaviorBackfillComplete     Boolean           @default(false)
+  championMasteries            ChampionMastery[]
+  behaviorMatches              PlayerMatchBehavior[]
+  behaviorProfiles             PlayerBehaviorSnapshot[]
 }
 
 model RankSnapshot {
@@ -127,7 +131,7 @@ model RankSnapshot {
 }
 
 model VerificationChallenge {
-  id             Int      @id @default(autoincrement())
+  id             Int       @id @default(autoincrement())
   discordId      String
   guildId        String
   puuid          String
@@ -138,8 +142,8 @@ model VerificationChallenge {
   expiresAt      DateTime
   startedAt      DateTime?
   nextCheckAt    DateTime?
-  attempts       Int      @default(0)
-  createdAt      DateTime @default(now())
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now())
 }
 
 model ErrorReport {
@@ -161,20 +165,19 @@ model AuditLog {
   createdAt      DateTime @default(now())
 }
 
-
 model ChampionMastery {
-  id                    Int         @id @default(autoincrement())
-  puuid                 String
-  championId            Int
-  championLevel         Int
-  championPoints        Int
-  lastPlayTime          DateTime?
-  championPointsSinceLevel Int
+  id                           Int         @id @default(autoincrement())
+  puuid                        String
+  championId                   Int
+  championLevel                Int
+  championPoints               Int
+  lastPlayTime                 DateTime?
+  championPointsSinceLevel     Int
   championPointsUntilNextLevel Int
-  tokensEarned          Int
-  chestGranted          Boolean?
-  updatedAt             DateTime    @updatedAt
-  account               RiotAccount @relation(fields: [puuid], references: [puuid], onDelete: Cascade, onUpdate: Cascade)
+  tokensEarned                 Int
+  chestGranted                 Boolean?
+  updatedAt                    DateTime    @updatedAt
+  account                      RiotAccount @relation(fields: [puuid], references: [puuid], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([puuid, championId])
   @@index([puuid, championPoints])
@@ -182,83 +185,258 @@ model ChampionMastery {
 }
 
 model MatchRecord {
-  matchId             String              @id
-  region              String
-  queueId             Int
-  queueLabel          String
-  gameMode            String
-  gameType            String?
-  mapId               Int?
-  gameStartTimestamp  DateTime
-  gameDuration        Int
-  gameVersion         String?
-  createdAt           DateTime            @default(now())
-  updatedAt           DateTime            @updatedAt
-  participants        MatchParticipant[]
+  matchId                   String                  @id
+  region                    String
+  queueId                   Int
+  queueLabel                String
+  gameMode                  String
+  gameType                  String?
+  mapId                     Int?
+  gameStartTimestamp        DateTime
+  gameDuration              Int
+  gameVersion               String?
+  rawMatchJson              String?
+  rawMatchStatus            String                  @default("pending")
+  rawMatchAttempts          Int                     @default(0)
+  rawMatchNextAttemptAt     DateTime?
+  rawMatchLastAttemptAt     DateTime?
+  rawMatchFetchedAt         DateTime?
+  rawMatchLastError         String?
+  timelineJson              String?
+  timelineStatus            String                  @default("pending")
+  timelineAttempts          Int                     @default(0)
+  timelineNextAttemptAt     DateTime?
+  timelineLastAttemptAt     DateTime?
+  timelineFetchedAt         DateTime?
+  timelineLastError         String?
+  timelineDataStatus        String                  @default("pending")
+  timelineDataAttempts      Int                     @default(0)
+  timelineDataNextAttemptAt DateTime?
+  timelineDataLastAttemptAt DateTime?
+  timelineDataProcessedAt   DateTime?
+  timelineDataLastError     String?
+  createdAt                 DateTime                @default(now())
+  updatedAt                 DateTime                @updatedAt
+  participants              MatchParticipant[]
+  timelinePositions         MatchTimelinePosition[]
+  timelineEvents            MatchTimelineEvent[]
+  playerBehavior            PlayerMatchBehavior[]
 
   @@index([gameStartTimestamp])
   @@index([queueId, gameStartTimestamp])
+  @@index([rawMatchStatus, rawMatchNextAttemptAt])
+  @@index([timelineStatus, timelineNextAttemptAt])
+  @@index([timelineDataStatus, timelineDataNextAttemptAt])
 }
 
 model MatchParticipant {
-  id             Int         @id @default(autoincrement())
-  matchId        String
-  puuid          String
-  summonerName   String?
-  riotIdGameName String?
-  riotIdTagLine  String?
-  championId     Int
-  championName   String
-  teamId         Int?
-  teamPosition   String?
-  individualPosition String?
-  win            Boolean
-  kills          Int
-  deaths         Int
-  assists        Int
-  champLevel     Int?
-  totalDamageDealtToChampions Int?
-  visionScore    Int?
-  item0          Int?
-  item1          Int?
-  item2          Int?
-  item3          Int?
-  item4          Int?
-  item5          Int?
-  item6          Int?
-  placement      Int?
-  summoner1Id    Int?
-  summoner2Id    Int?
-  totalMinionsKilled Int?
-  neutralMinionsKilled Int?
-  goldEarned     Int?
-  totalDamageTaken Int?
-  totalHeal      Int?
-  wardsPlaced    Int?
-  wardsKilled    Int?
-  baronKills     Int?
-  dragonKills    Int?
-  perksJson      String?
-  match          MatchRecord @relation(fields: [matchId], references: [matchId], onDelete: Cascade, onUpdate: Cascade)
+  id                             Int         @id @default(autoincrement())
+  matchId                        String
+  puuid                          String
+  participantId                  Int?
+  summonerName                   String?
+  riotIdGameName                 String?
+  riotIdTagLine                  String?
+  championId                     Int
+  championName                   String
+  teamId                         Int?
+  teamPosition                   String?
+  individualPosition             String?
+  win                            Boolean
+  kills                          Int
+  deaths                         Int
+  assists                        Int
+  champLevel                     Int?
+  totalDamageDealtToChampions    Int?
+  totalDamageDealt               Int?
+  damageDealtToBuildings         Int?
+  damageDealtToObjectives        Int?
+  damageDealtToTurrets           Int?
+  visionScore                    Int?
+  damageSelfMitigated            Int?
+  totalUnitsHealed               Int?
+  totalDamageShieldedOnTeammates Int?
+  totalTimeCCDealt               Int?
+  timeCCingOthers                Int?
+  totalTimeSpentDead             Int?
+  longestTimeSpentLiving         Int?
+  champExperience                Int?
+  goldSpent                      Int?
+  turretTakedowns                Int?
+  inhibitorTakedowns             Int?
+  baronTakedowns                 Int?
+  dragonTakedowns                Int?
+  firstBloodKill                 Boolean?
+  firstBloodAssist               Boolean?
+  doubleKills                    Int?
+  tripleKills                    Int?
+  quadraKills                    Int?
+  pentaKills                     Int?
+  largestKillingSpree            Int?
+  largestMultiKill               Int?
+  killingSprees                  Int?
+  challengesJson                 String?
+  gameEndedInSurrender           Boolean?
+  teamEarlySurrendered           Boolean?
+  item0                          Int?
+  item1                          Int?
+  item2                          Int?
+  item3                          Int?
+  item4                          Int?
+  item5                          Int?
+  item6                          Int?
+  placement                      Int?
+  summoner1Id                    Int?
+  summoner2Id                    Int?
+  totalMinionsKilled             Int?
+  neutralMinionsKilled           Int?
+  goldEarned                     Int?
+  totalDamageTaken               Int?
+  totalHeal                      Int?
+  wardsPlaced                    Int?
+  wardsKilled                    Int?
+  baronKills                     Int?
+  dragonKills                    Int?
+  perksJson                      String?
+  match                          MatchRecord @relation(fields: [matchId], references: [matchId], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([matchId, puuid])
   @@index([puuid, matchId])
   @@index([puuid, championId])
+  @@index([matchId, participantId])
 }
 
+/// One participant's sampled map coordinate and frame statistics from Riot Match-V5 Timeline.
+model MatchTimelinePosition {
+  id                  Int         @id @default(autoincrement())
+  matchId             String
+  participantId       Int
+  puuid               String?
+  timestamp           Int
+  x                   Int
+  y                   Int
+  totalGold           Int?
+  currentGold         Int?
+  xp                  Int?
+  level               Int?
+  minionsKilled       Int?
+  jungleMinionsKilled Int?
+  match               MatchRecord @relation(fields: [matchId], references: [matchId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([matchId, participantId, timestamp])
+  @@index([puuid, timestamp])
+  @@index([matchId, timestamp])
+  @@index([puuid, x, y])
+}
+
+/// A normalized Riot timeline event; rawJson retains event fields not promoted to columns.
+model MatchTimelineEvent {
+  id                          Int         @id @default(autoincrement())
+  matchId                     String
+  eventIndex                  Int
+  timestamp                   Int
+  type                        String
+  participantId               Int?
+  participantPuuid            String?
+  creatorId                   Int?
+  creatorPuuid                String?
+  killerId                    Int?
+  killerPuuid                 String?
+  victimId                    Int?
+  victimPuuid                 String?
+  bounty                      Int?
+  shutdownBounty              Int?
+  assistingParticipantIdsJson String?
+  assistingPuuidsJson         String?
+  itemId                      Int?
+  skillSlot                   Int?
+  wardType                    String?
+  monsterType                 String?
+  monsterSubType              String?
+  buildingType                String?
+  laneType                    String?
+  teamId                      Int?
+  x                           Int?
+  y                           Int?
+  rawJson                     String
+  match                       MatchRecord @relation(fields: [matchId], references: [matchId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([matchId, eventIndex])
+  @@index([type, timestamp])
+  @@index([killerPuuid, timestamp])
+  @@index([victimPuuid, timestamp])
+  @@index([matchId, timestamp])
+}
+
+/// Versioned per-player match evidence derived only for Riot accounts linked to CapyGG.
+model PlayerMatchBehavior {
+  id                 Int         @id @default(autoincrement())
+  puuid              String
+  matchId            String
+  queueId            Int
+  role               String?
+  championId         Int
+  championName       String
+  gameStartTimestamp DateTime
+  status             String      @default("pending")
+  attempts           Int         @default(0)
+  nextAttemptAt      DateTime?
+  processingStartedAt DateTime?
+  lastError          String?
+  algorithmVersion   Int         @default(1)
+  metricsJson        String?
+  patternsJson       String?
+  qualityJson        String?
+  calculatedAt       DateTime?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  account            RiotAccount @relation(fields: [puuid], references: [puuid], onDelete: Cascade, onUpdate: Cascade)
+  match              MatchRecord @relation(fields: [matchId], references: [matchId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([matchId, puuid])
+  @@index([status, nextAttemptAt, updatedAt])
+  @@index([status, processingStartedAt])
+  @@index([puuid, gameStartTimestamp])
+  @@index([puuid, queueId, gameStartTimestamp])
+  @@index([puuid, role, gameStartTimestamp])
+  @@index([puuid, championId, gameStartTimestamp])
+}
+
+/// A rolling, explainable player profile snapshot. Snapshots are keyed to a match so behavior evolution is retained.
+model PlayerBehaviorSnapshot {
+  id               Int         @id @default(autoincrement())
+  puuid            String
+  profileKey       String
+  queueId          Int?
+  role             String?
+  championId       Int?
+  windowSize       Int
+  sampleSize       Int
+  asOfMatchId      String
+  asOfTimestamp    DateTime
+  algorithmVersion Int
+  metricsJson      String
+  patternsJson     String
+  trendJson        String
+  createdAt        DateTime    @default(now())
+  account          RiotAccount @relation(fields: [puuid], references: [puuid], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([puuid, profileKey, windowSize, asOfMatchId, algorithmVersion])
+  @@index([puuid, profileKey, windowSize, asOfTimestamp])
+}
 
 /// Per-guild player preferences collected during verification.
 model PlayerGuildPreference {
-  id             Int      @id @default(autoincrement())
-  guildId        String
-  discordId      String
-  playsSolo      Boolean  @default(false)
-  playsFlex      Boolean  @default(false)
-  playsNormals   Boolean  @default(false)
-  playsAram      Boolean  @default(false)
-  primaryLane    String?
-  updatedAt      DateTime @updatedAt
-  createdAt      DateTime @default(now())
+  id           Int      @id @default(autoincrement())
+  guildId      String
+  discordId    String
+  playsSolo    Boolean  @default(false)
+  playsFlex    Boolean  @default(false)
+  playsNormals Boolean  @default(false)
+  playsAram    Boolean  @default(false)
+  primaryLane  String?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
 
   @@unique([guildId, discordId])
   @@index([discordId])
@@ -266,13 +444,14 @@ model PlayerGuildPreference {
 
 /// Every earned distinction is retained for profile display. Only one active distinction is mirrored as a Discord role.
 model DistinctionAward {
-  id             Int      @id @default(autoincrement())
-  guildId        String
-  discordId      String
-  key            String
-  awardedAt      DateTime @default(now())
-  revokedAt      DateTime?
-  source         String   @default("automatic")
+  id        Int       @id @default(autoincrement())
+  guildId   String
+  discordId String
+  key       String
+  awardedAt DateTime  @default(now())
+  revokedAt DateTime?
+  source    String    @default("automatic")
+
   @@index([guildId, discordId, awardedAt])
   @@index([guildId, discordId, key])
 }
@@ -286,6 +465,7 @@ model OtpOverride {
   actorDiscordId String
   reason         String?
   createdAt      DateTime @default(now())
+
   @@index([guildId, discordId])
   @@index([puuid, championId])
 }

@@ -32,6 +32,7 @@ function createClient(silentLogs: boolean): SapphireClient {
 			GatewayIntentBits.DirectMessages,
 			GatewayIntentBits.GuildMessages,
 			GatewayIntentBits.GuildMembers,
+			GatewayIntentBits.GuildVoiceStates,
 			GatewayIntentBits.GuildMessageReactions,
 			GatewayIntentBits.Guilds,
 			GatewayIntentBits.MessageContent

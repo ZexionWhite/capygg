@@ -4,7 +4,7 @@ import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { noticeMessage } from '../lib/ui.js';
 
 @ApplyOptions<Command.Options>({
-	description: 'Vuelve a recorrer el historial de partidas de todos para completar datos nuevos (por ejemplo las runas)',
+	description: 'Reinicia el backfill para completar datos faltantes de las partidas (por ejemplo, runas)',
 	preconditions: ['OwnerOnly']
 })
 export class ForceResyncMatchesCommand extends Command {
