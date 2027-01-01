@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.14.0](https://github.com/ZexionWhite/capygg/compare/v1.13.0...v1.14.0) (2027-01-01)
+
+### Features
+
+* add Prisma database integration and worker setup ([ad16642](https://github.com/ZexionWhite/capygg/commit/ad16642eee4ac192a27531f20ca3847298bf0850))
+
 ## [1.13.0](https://github.com/ZexionWhite/capygg/compare/v1.12.0...v1.13.0) (2026-12-31)
 
 ### Features
