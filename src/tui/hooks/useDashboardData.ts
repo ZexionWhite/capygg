@@ -3,15 +3,18 @@ import { startBot } from '../../lib/bot.js';
 import { getCronJobs, type CronJobSnapshot } from '../../lib/scheduler.js';
 import { telemetry, type LogEntry } from '../../lib/telemetry.js';
 import { logStore } from '../../lib/logging/store.js';
+import { startRemoteLogSubscription } from '../../lib/logging/remote.js';
 import type { LogEvent } from '../../lib/logging/events.js';
 import {
 	getMetricsSnapshot,
+	loadInfrastructureStatus,
 	loadAccounts,
 	loadDatabaseStats,
 	loadGuilds,
 	loadOverview,
 	type AccountRow,
 	type GuildRow,
+	type InfrastructureStatus,
 	type OverviewData
 } from '../data.js';
 
@@ -30,6 +33,11 @@ export function useDashboardData(setNotice: (message: string) => void) {
 	const [crons, setCrons] = useState<CronJobSnapshot[]>([]);
 	const [database, setDatabase] = useState<Record<string, number>>({});
 	const [metrics, setMetrics] = useState(() => getMetricsSnapshot());
+	const [infrastructure, setInfrastructure] = useState<InfrastructureStatus>({
+		database: { state: 'checking', latencyMs: null },
+		redis: { state: 'checking', latencyMs: null },
+		checkedAt: Date.now()
+	});
 
 	const refresh = useCallback(
 		async (includeLists = false) => {
@@ -58,6 +66,19 @@ export function useDashboardData(setNotice: (message: string) => void) {
 
 	useEffect(() => {
 		let mounted = true;
+		let stopRemoteLogs: (() => Promise<void>) | undefined;
+		let checkingInfrastructure = false;
+
+		const refreshInfrastructure = async () => {
+			if (checkingInfrastructure) return;
+			checkingInfrastructure = true;
+			try {
+				const next = await loadInfrastructureStatus();
+				if (mounted) setInfrastructure(next);
+			} finally {
+				checkingInfrastructure = false;
+			}
+		};
 
 		const onEvent = () => {
 			if (!mounted) return;
@@ -71,6 +92,13 @@ export function useDashboardData(setNotice: (message: string) => void) {
 		};
 
 		logStore.on('event', onEvent);
+		void refreshInfrastructure();
+		void startRemoteLogSubscription().then((stop) => {
+			if (mounted) stopRemoteLogs = stop;
+			else void stop().catch((error: unknown) => setNotice(`Could not stop worker log subscription: ${String(error)}`));
+		}).catch((error: unknown) => {
+			if (mounted) setNotice(`Could not subscribe to worker logs: ${error instanceof Error ? error.message : String(error)}`);
+		});
 
 		void startBot({ silentLogs: true })
 			.then(() => {
@@ -90,13 +118,20 @@ export function useDashboardData(setNotice: (message: string) => void) {
 			if (!mounted) return;
 			void refresh(false);
 		}, 5_000);
+		const infrastructureInterval = setInterval(() => {
+			if (mounted) void refreshInfrastructure();
+		}, 5_000);
 
 		return () => {
 			mounted = false;
 			clearInterval(interval);
+			clearInterval(infrastructureInterval);
 			logStore.off('event', onEvent);
+			if (stopRemoteLogs) {
+				void stopRemoteLogs().catch((error: unknown) => setNotice(`Could not stop worker log subscription: ${String(error)}`));
+			}
 		};
-	}, [refresh]);
+	}, [refresh, setNotice]);
 
 	useEffect(() => {
 		const updateMetrics = () => setMetrics(getMetricsSnapshot());
@@ -108,5 +143,5 @@ export function useDashboardData(setNotice: (message: string) => void) {
 		};
 	}, []);
 
-	return { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh };
+	return { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, infrastructure, metrics, refresh };
 }

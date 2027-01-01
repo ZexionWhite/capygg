@@ -11,13 +11,12 @@ export interface NotificationPreference {
 export const DEFAULT_NOTIFICATIONS: NotificationPreference = { lfgPings: true, duoDms: true, lastDuoDmAt: null };
 
 export async function getNotificationPreference(discordId: string): Promise<NotificationPreference> {
-	const row = await container.prisma.userNotificationPreference.findUnique({ where: { discordId } });
+	const row = await container.prisma.orm.public.UserNotificationPreference.where({ discordId }).first();
 	return row ? { lfgPings: row.lfgPings, duoDms: row.duoDms, lastDuoDmAt: row.lastDuoDmAt } : { ...DEFAULT_NOTIFICATIONS };
 }
 
 export async function setNotificationPreference(discordId: string, patch: Partial<Pick<NotificationPreference, 'lfgPings' | 'duoDms'>>): Promise<NotificationPreference> {
-	const row = await container.prisma.userNotificationPreference.upsert({
-		where: { discordId },
+	const row = await container.prisma.orm.public.UserNotificationPreference.upsert({
 		create: { discordId, ...patch },
 		update: patch
 	});
@@ -40,7 +39,7 @@ export async function markDuoDmSent(discordIds: readonly string[]): Promise<void
 	const now = new Date();
 	await Promise.all(
 		discordIds.map((discordId) =>
-			container.prisma.userNotificationPreference.upsert({ where: { discordId }, create: { discordId, lastDuoDmAt: now }, update: { lastDuoDmAt: now } })
+			container.prisma.orm.public.UserNotificationPreference.upsert({ create: { discordId, lastDuoDmAt: now }, update: { lastDuoDmAt: now } })
 		)
 	);
 }

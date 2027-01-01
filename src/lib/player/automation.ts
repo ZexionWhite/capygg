@@ -1,6 +1,8 @@
 import { container } from '@sapphire/framework';
+import { or } from '@prisma/orm-postgres/orm-client';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
 import type { Guild, GuildMember, Role } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Models } from '../../prisma/contract.js';
 import { createLogger } from '../logger.js';
 import { riotClient } from '../riot/client.js';
 import type { RiotRequestPriority } from '../riot/request-queue.js';
@@ -16,6 +18,7 @@ import { logEloSync, logRoleChange, logCronTick, logError } from '../logging/ind
 import { aggregateChampions, detectOtp, SR_QUEUE_IDS } from '../profile/stats.js';
 
 const logger = createLogger('player-automation');
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const SR_QUEUES = SR_QUEUE_IDS;
 const ARAM_QUEUES = [450, 720, 2400];
@@ -117,9 +120,7 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	const result: AutomationResult = { elo: 0, region: 0, otp: 0, lane: 0, distinctions: 0, eloFailed: false };
 	const priority = options.priority ?? 'background';
 
-	const account = await container.prisma.riotAccount.findUnique({
-		where: { puuid }
-	});
+	const account = await container.prisma.orm.public.RiotAccount.first({ puuid });
 
 	if (!account) return result;
 
@@ -127,7 +128,9 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	const getElo = (): Promise<EloLookup> => (eloLookup ??= lookupSoloTier(account, priority));
 	const requestedElo = (): Promise<EloLookup> | null => eloLookup;
 
-	const guildRecords = await container.prisma.guild.findMany(options.guildId ? { where: { id: options.guildId } } : undefined);
+	const guildRecords = await container.prisma.orm.public.Guild
+		.with((guilds) => options.guildId ? guilds.where({ id: options.guildId }) : guilds)
+		.all();
 
 	if (guildRecords.length === 0) {
 		const elo = await getElo();
@@ -140,23 +143,14 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	}
 
 	const [masteries, matches] = await Promise.all([
-		container.prisma.championMastery.findMany({
-			where: { puuid },
-			orderBy: { championPoints: 'desc' }
-		}),
-		container.prisma.matchParticipant.findMany({
-			where: {
-				puuid,
-				match: {
-					queueId: { in: [...SR_QUEUES, ...ARAM_QUEUES] }
-				}
-			},
-			include: { match: true },
-			orderBy: {
-				match: { gameStartTimestamp: 'desc' }
-			},
-			take: 250
-		})
+		container.prisma.orm.public.ChampionMastery.where({ puuid }).orderBy((mastery) => mastery.championPoints.desc()).all(),
+		container.prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.where((participant) => participant.match.some((match) => match.queueId.in([...SR_QUEUES, ...ARAM_QUEUES])))
+			.include('match')
+			.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+			.limit(250)
+			.all()
 	]);
 
 	const srMatches = matches.filter((entry) => SR_QUEUES.includes(entry.match.queueId));
@@ -168,26 +162,20 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 	const lane = detectLane(srMatches);
 
 	const [aramCount, soloCount, mayhemCount] = await Promise.all([
-		container.prisma.matchParticipant.count({
-			where: {
-				puuid,
-				match: { queueId: { in: ARAM_QUEUES } }
-			}
-		}),
-		container.prisma.matchParticipant.count({
-			where: {
-				puuid,
-				match: { queueId: 420 }
-			}
-		}),
-		container.prisma.matchParticipant.count({
-			where: {
-				puuid,
-				match: {
-					OR: [{ queueId: 2400 }, { gameMode: { contains: 'MAYHEM' } }]
-				}
-			}
-		})
+		container.prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.where((participant) => participant.match.some((match) => match.queueId.in(ARAM_QUEUES)))
+			.aggregate((aggregate) => ({ count: aggregate.count() })),
+		container.prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.where((participant) => participant.match.some((match) => match.queueId.eq(420)))
+			.aggregate((aggregate) => ({ count: aggregate.count() })),
+		container.prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.where((participant) => participant.match.some((match) =>
+				or(match.queueId.eq(2400), match.gameMode.like('%MAYHEM%'))
+			))
+			.aggregate((aggregate) => ({ count: aggregate.count() }))
 	]);
 
 	// Servidores donde está la persona: ahí se publican los avisos (rachas, subidas de elo, peaks).
@@ -209,12 +197,7 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 
 		presentGuilds.push(guild);
 
-		const override = await container.prisma.otpOverride.findFirst({
-			where: {
-				guildId: guildRecord.id,
-				puuid
-			}
-		});
+		const override = await container.prisma.orm.public.OtpOverride.where({ guildId: guildRecord.id, puuid }).first();
 
 		const otpEarned = otpEarnedByStats || Boolean(override);
 
@@ -267,13 +250,10 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 		}
 
 		// Persist the player's detected primary lane.
-		await container.prisma.playerGuildPreference.upsert({
-			where: {
-				guildId_discordId: {
-					guildId: guildRecord.id,
-					discordId: account.discordId
-				}
-			},
+		await container.prisma.orm.public.PlayerGuildPreference.where({
+			guildId: guildRecord.id,
+			discordId: account.discordId
+		}).upsert({
 			create: {
 				guildId: guildRecord.id,
 				discordId: account.discordId,
@@ -301,9 +281,9 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 		}
 
 		// Only actual distinctions are awarded here.
-		await award(guildRecord.id, account.discordId, 'ARAM_PLAYER', aramCount >= 20);
-		await award(guildRecord.id, account.discordId, 'ARAM_MAYHEM_ENJOYER', mayhemCount >= 1);
-		await award(guildRecord.id, account.discordId, 'SOLOQ_ABUSER', soloCount >= 50);
+		await award(guildRecord.id, account.discordId, 'ARAM_PLAYER', aramCount.count >= 20);
+		await award(guildRecord.id, account.discordId, 'ARAM_MAYHEM_ENJOYER', mayhemCount.count >= 1);
+		await award(guildRecord.id, account.discordId, 'SOLOQ_ABUSER', soloCount.count >= 50);
 
 		result.distinctions += await syncActiveDistinctionRole(guild, member, account.discordId);
 	}
@@ -337,7 +317,7 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 async function formerTierOf(puuid: string): Promise<string | null> {
 	try {
 		const season = (await getCurrentSeason()) - 1;
-		const final = await container.prisma.seasonFinal.findUnique({ where: { puuid_season_queue: { puuid, season, queue: QUEUES.SOLO } } });
+		const final = await container.prisma.orm.public.SeasonFinal.where({ puuid, season, queue: QUEUES.SOLO }).first();
 		if (!final || final.tier === UNRANKED) return null;
 		return normalizeEloTier(final.tier);
 	} catch (error) {
@@ -367,9 +347,10 @@ async function syncEloRoles(guild: Guild, member: GuildMember, account: RiotAcco
 
 	logger.debug(`[ELO Sync] ${account.gameName}#${account.tagLine} (${account.puuid}) - Riot tier: ${elo.riotTier} → normalized: ${currentTier}`);
 
-	const storedRoles = await container.prisma.guildRole.findMany({
-		where: { guildId: guild.id, key: { in: [...ELO_TIER_KEYS] } }
-	});
+	const storedRoles = await container.prisma.orm.public.GuildRole
+		.where((role) => role.guildId.eq(guild.id))
+		.where((role) => role.key.in([...ELO_TIER_KEYS]))
+		.all();
 
 	const roleByTier = new Map<string, Role>();
 	for (const stored of storedRoles) {
@@ -458,63 +439,30 @@ function detectLane(
 }
 
 async function award(guildId: string, discordId: string, key: string, earned: boolean): Promise<void> {
-	const current = await container.prisma.distinctionAward.findFirst({
-		where: {
-			guildId,
-			discordId,
-			key,
-			revokedAt: null
-		},
-		orderBy: {
-			awardedAt: 'asc'
-		}
-	});
+	const current = await container.prisma.orm.public.DistinctionAward
+		.where({ guildId, discordId, key, revokedAt: null })
+		.orderBy((award) => award.awardedAt.asc())
+		.first();
 
 	if (earned && !current) {
-		await container.prisma.distinctionAward.create({
-			data: {
-				guildId,
-				discordId,
-				key
-			}
-		});
+		await container.prisma.orm.public.DistinctionAward.create({ guildId, discordId, key });
 	}
 
 	if (!earned && current) {
-		await container.prisma.distinctionAward.updateMany({
-			where: {
-				guildId,
-				discordId,
-				key,
-				revokedAt: null
-			},
-			data: {
-				revokedAt: new Date()
-			}
-		});
+		await container.prisma.orm.public.DistinctionAward.where({ guildId, discordId, key, revokedAt: null })
+			.updateAll({ revokedAt: new Date() });
 	}
 }
 
 /** Deja la distinción activa como único rol de distinción. Devuelve cuántos roles cambió. */
 async function syncActiveDistinctionRole(guild: Guild, member: GuildMember, discordId: string): Promise<number> {
-	const active = await container.prisma.distinctionAward.findFirst({
-		where: {
-			guildId: guild.id,
-			discordId,
-			revokedAt: null,
-			key: { not: 'OTP' }
-		},
-		orderBy: {
-			awardedAt: 'asc'
-		}
-	});
+	const active = await container.prisma.orm.public.DistinctionAward
+		.where({ guildId: guild.id, discordId, revokedAt: null })
+		.where((award) => award.key.neq('OTP'))
+		.orderBy((award) => award.awardedAt.asc())
+		.first();
 
-	const roles = await container.prisma.guildRole.findMany({
-		where: {
-			guildId: guild.id,
-			kind: 'DISTINCTION'
-		}
-	});
+	const roles = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id, kind: 'DISTINCTION' }).all();
 
 	const desiredKey = active ? `DIST_${active.key}` : null;
 	let changed = 0;
@@ -546,14 +494,7 @@ async function setRole(member: GuildMember, role: Role, key: string, shouldHave:
 
 /** Busca el rol guardado para `key` en el servidor y lo agrega o saca. Devuelve `true` si lo cambió. */
 export async function syncRole(guild: Guild, member: GuildMember, key: string, shouldHave: boolean): Promise<boolean> {
-	const stored = await container.prisma.guildRole.findUnique({
-		where: {
-			guildId_key: {
-				guildId: guild.id,
-				key
-			}
-		}
-	});
+	const stored = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id, key }).first();
 
 	if (!stored) return false;
 
@@ -588,9 +529,7 @@ export async function refreshAllPlayerAutomation(): Promise<string> {
 		logger.warn('No pude revisar el cambio de season.', error);
 	}
 
-	const accounts = await container.prisma.riotAccount.findMany({
-		select: { puuid: true, gameName: true, tagLine: true }
-	});
+	const accounts = await container.prisma.orm.public.RiotAccount.select('puuid', 'gameName', 'tagLine').all();
 	let failed = 0;
 	let eloChanges = 0;
 	let regionChanges = 0;

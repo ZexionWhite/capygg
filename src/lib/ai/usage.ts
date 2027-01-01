@@ -5,12 +5,20 @@ import { container } from '@sapphire/framework';
  * Un solo proceso escribe, así que leer y luego sumar alcanza.
  */
 export async function usageCount(key: string): Promise<number> {
-	const row = await container.prisma.aiUsage.findUnique({ where: { key } });
+	const row = await container.prisma.orm.public.AiUsage.where({ key }).first();
 	return row?.count ?? 0;
 }
 
 export async function addUsage(key: string, amount = 1): Promise<void> {
-	await container.prisma.aiUsage.upsert({ where: { key }, create: { key, count: amount }, update: { count: { increment: amount } } });
+	const plan = container.prisma.raw.sql`
+		INSERT INTO "public"."AiUsage" ("key", "count")
+		VALUES (${key}, ${amount})
+		ON CONFLICT ("key") DO UPDATE
+		SET "count" = "AiUsage"."count" + EXCLUDED."count"
+	`
+		.affectedCount()
+		.build();
+	await container.prisma.execute(plan);
 }
 
 export const dayKey = (prefix: string, date = new Date()) => `${prefix}:day:${date.toISOString().slice(0, 10)}`;

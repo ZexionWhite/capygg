@@ -13,7 +13,7 @@ export class PreferencesCommand extends Command {
 
 	public override async chatInputRun(interaction: Command.ChatInputCommandInteraction) {
 		try {
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (!account) {
 				return interaction.reply(ephemeralNoticeMessage('info', 'Los avisos son para miembros verificados. Vinculá tu cuenta desde el panel de verificación y después volvé acá.', 'Todavía no verificaste tu cuenta'));
 			}

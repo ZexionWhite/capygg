@@ -33,7 +33,7 @@ export class ForceUnlinkCommand extends Command {
 			if (!interaction.guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 			const user = interaction.options.getUser('usuario', true);
 
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: user.id }).first();
 			if (!account) return interaction.editReply(noticeMessage('info', 'Ese miembro no tiene ninguna cuenta vinculada.'));
 
 			// Funciona aunque la persona ya se haya ido de este servidor: lo que importa es la cuenta y sus roles en todos lados.

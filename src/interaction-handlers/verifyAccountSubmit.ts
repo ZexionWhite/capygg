@@ -33,7 +33,7 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 			const account = await riotClient.getAccountByRiotId(gameName, tagLine, region, 'critical');
 			const summoner = await riotClient.getSummonerByPuuid(account.puuid, region, 'critical');
 
-			const linkedAccount = await this.container.prisma.riotAccount.findUnique({ where: { puuid: account.puuid } });
+			const linkedAccount = await this.container.prisma.orm.public.RiotAccount.where({ puuid: account.puuid }).first();
 			if (linkedAccount && linkedAccount.discordId !== interaction.user.id) {
 				return interaction.editReply(
 					noticeMessage(
@@ -46,18 +46,16 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 
 			const requiredIconId = this.chooseIcon(summoner.profileIconId);
 			const expiresAt = new Date(Date.now() + VERIFICATION.challengeTtlMs);
-			await this.container.prisma.verificationChallenge.deleteMany({ where: { discordId: interaction.user.id } });
-			const challenge = await this.container.prisma.verificationChallenge.create({
-				data: {
-					discordId: interaction.user.id,
-					guildId: interaction.guildId,
-					puuid: account.puuid,
-					gameName: account.gameName,
-					tagLine: account.tagLine,
-					region,
-					requiredIconId,
-					expiresAt
-				}
+			await this.container.prisma.orm.public.VerificationChallenge.where({ discordId: interaction.user.id }).deleteAll();
+			const challenge = await this.container.prisma.orm.public.VerificationChallenge.create({
+				discordId: interaction.user.id,
+				guildId: interaction.guildId,
+				puuid: account.puuid,
+				gameName: account.gameName,
+				tagLine: account.tagLine,
+				region,
+				requiredIconId,
+				expiresAt
 			});
 
 			// Las colas ahora se eligen en el mismo formulario. Si no marcó ninguna, se respeta lo que ya tenía guardado.
@@ -69,8 +67,7 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 					playsNormals: selected.has('NORMALS'),
 					playsAram: selected.has('ARAM')
 				};
-				await this.container.prisma.playerGuildPreference.upsert({
-					where: { guildId_discordId: { guildId: interaction.guildId, discordId: interaction.user.id } },
+				await this.container.prisma.orm.public.PlayerGuildPreference.upsert({
 					create: { guildId: interaction.guildId, discordId: interaction.user.id, ...preference },
 					update: preference
 				});

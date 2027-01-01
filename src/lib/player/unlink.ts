@@ -1,10 +1,12 @@
 import { container } from '@sapphire/framework';
 import { DiscordAPIError, RESTJSONErrorCodes, type GuildMember } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { createLogger } from '../logger.js';
 import { removeManagedPlayerRoles } from '../roles.js';
 
 const logger = createLogger('unlink');
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 export interface UnlinkFailure {
 	guildId: string;
@@ -61,11 +63,11 @@ export async function unlinkAccount(account: RiotAccount): Promise<UnlinkResult>
 		}
 	}
 
-	await container.prisma.$transaction([
-		container.prisma.riotAccount.deleteMany({ where: { puuid: account.puuid } }),
-		container.prisma.verificationChallenge.deleteMany({ where: { discordId: account.discordId } }),
-		container.prisma.playerGuildPreference.deleteMany({ where: { discordId: account.discordId } })
-	]);
+	await container.prisma.transaction(async (tx) => {
+		await tx.orm.public.RiotAccount.where({ puuid: account.puuid }).deleteAll();
+		await tx.orm.public.VerificationChallenge.where({ discordId: account.discordId }).deleteAll();
+		await tx.orm.public.PlayerGuildPreference.where({ discordId: account.discordId }).deleteAll();
+	});
 
 	return result;
 }

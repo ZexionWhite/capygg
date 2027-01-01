@@ -1,6 +1,7 @@
 import { container } from '@sapphire/framework';
 import type { Guild } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { QUEUES } from '../constants.js';
 import { createLogger } from '../logger.js';
 import { syncSummoner } from '../profile/data.js';
@@ -10,6 +11,8 @@ import { RiotApiError, riotClient } from '../riot/client.js';
 import { isRegion } from '../types/index.js';
 import type { RiotLeagueEntry } from '../types/riot.js';
 import type { LeaderboardEntry, LeaderboardQueue, LeaderboardRenderData } from './render.js';
+
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const log = createLogger('leaderboard');
 
@@ -70,7 +73,7 @@ export async function loadStandings(guild: Guild, queue: LeaderboardQueue): Prom
 
 	if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
 
-	const linked = await prisma.riotAccount.findMany();
+	const linked = await prisma.orm.public.RiotAccount.all();
 	const members = linked.filter((account: RiotAccount) => guild.members.cache.has(account.discordId));
 
 	const empty: LeaderboardSnapshot = { queue, standings: [], pending: 0, failed: 0, totalAccounts: members.length, championCache: new Map() };
@@ -79,10 +82,13 @@ export async function loadStandings(guild: Guild, queue: LeaderboardQueue): Prom
 	const failed = await refreshStale(members, queue);
 
 	// Se vuelve a leer porque el refresco pudo cambiar PUUIDs y rangos guardados.
-	const accounts: RiotAccount[] = await prisma.riotAccount.findMany({ where: { discordId: { in: members.map((account: RiotAccount) => account.discordId) } } });
-	const snapshots: Array<{ puuid: string; tier: string; division: string; lp: number; wins: number; losses: number }> = await prisma.rankSnapshot.findMany({
-		where: { queue: queueName, puuid: { in: accounts.map((account) => account.puuid) } }
-	});
+	const accounts: RiotAccount[] = await prisma.orm.public.RiotAccount
+		.where((account) => account.discordId.in(members.map((member: RiotAccount) => member.discordId)))
+		.all();
+	const snapshots: Array<{ puuid: string; tier: string; division: string; lp: number; wins: number; losses: number }> = await prisma.orm.public.RankSnapshot
+		.where({ queue: queueName })
+		.where((snapshot) => snapshot.puuid.in(accounts.map((account) => account.puuid)))
+		.all();
 	const snapshotByPuuid = new Map(snapshots.map((snapshot) => [snapshot.puuid, snapshot]));
 
 	const standings: Standing[] = [];
@@ -106,10 +112,11 @@ async function refreshStale(accounts: RiotAccount[], queue: LeaderboardQueue): P
 	const { prisma } = container;
 	const queueName = snapshotQueue(queue);
 
-	const snapshots: Array<{ puuid: string; createdAt: Date }> = await prisma.rankSnapshot.findMany({
-		where: { queue: queueName, puuid: { in: accounts.map((account) => account.puuid) } },
-		select: { puuid: true, createdAt: true }
-	});
+	const snapshots: Array<{ puuid: string; createdAt: Date }> = await prisma.orm.public.RankSnapshot
+		.where({ queue: queueName })
+		.where((snapshot) => snapshot.puuid.in(accounts.map((account) => account.puuid)))
+		.select('puuid', 'createdAt')
+		.all();
 	const ageByPuuid = new Map(snapshots.map((snapshot) => [snapshot.puuid, snapshot.createdAt.getTime()]));
 
 	const now = Date.now();
@@ -161,10 +168,13 @@ async function saveLolSnapshots(puuid: string, entries: RiotLeagueEntry[]): Prom
 		return { puuid, queue, tier: entry?.tier ?? UNRANKED, division: entry?.rank ?? '', lp: entry?.leaguePoints ?? 0, wins: entry?.wins ?? 0, losses: entry?.losses ?? 0, createdAt };
 	});
 
-	await container.prisma.$transaction([
-		container.prisma.rankSnapshot.deleteMany({ where: { puuid, queue: { in: Object.values(QUEUES) } } }),
-		container.prisma.rankSnapshot.createMany({ data: rows })
-	]);
+	await container.prisma.transaction(async (tx) => {
+		await tx.orm.public.RankSnapshot
+			.where({ puuid })
+			.where((snapshot) => snapshot.queue.in(Object.values(QUEUES)))
+			.deleteAll();
+		for (const row of rows) await tx.orm.public.RankSnapshot.create(row);
+	});
 }
 
 async function saveTftSnapshot(puuid: string, entries: RiotLeagueEntry[]): Promise<void> {
@@ -180,7 +190,10 @@ async function saveTftSnapshot(puuid: string, entries: RiotLeagueEntry[]): Promi
 		createdAt: new Date()
 	};
 
-	await container.prisma.$transaction([container.prisma.rankSnapshot.deleteMany({ where: { puuid, queue: TFT_QUEUE } }), container.prisma.rankSnapshot.create({ data: row })]);
+	await container.prisma.transaction(async (tx) => {
+		await tx.orm.public.RankSnapshot.where({ puuid, queue: TFT_QUEUE }).deleteAll();
+		await tx.orm.public.RankSnapshot.create(row);
+	});
 }
 
 function compareStandings(left: Standing, right: Standing): number {
@@ -263,10 +276,10 @@ export async function freshIcons(accounts: RiotAccount[]): Promise<Map<string, n
 	const timeout = new Promise<void>((resolve) => setTimeout(resolve, ICON_REFRESH_BUDGET_MS));
 	await Promise.race([Promise.allSettled(accounts.map((account) => (isRegion(account.region) ? syncSummoner(account, account.region) : Promise.resolve(account)))), timeout]);
 
-	const rows: Array<{ puuid: string; profileIconId: number | null }> = await container.prisma.riotAccount.findMany({
-		where: { puuid: { in: accounts.map((account) => account.puuid) } },
-		select: { puuid: true, profileIconId: true }
-	});
+	const rows: Array<{ puuid: string; profileIconId: number | null }> = await container.prisma.orm.public.RiotAccount
+		.where((account) => account.puuid.in(accounts.map((item) => item.puuid)))
+		.select('puuid', 'profileIconId')
+		.all();
 	return new Map(rows.map((row) => [row.puuid, row.profileIconId]));
 }
 
@@ -281,14 +294,17 @@ async function podiumChampion(snapshot: LeaderboardSnapshot, puuid: string, guil
 			Array<{ championId: number; championPoints: number }>,
 			{ championId: number } | null
 		] = await Promise.all([
-			prisma.matchParticipant.findMany({
-				where: { puuid, match: { queueId: { in: SR_QUEUE_IDS } } },
-				orderBy: { match: { gameStartTimestamp: 'desc' } },
-				take: 100,
-				select: { championId: true, championName: true, win: true }
-			}),
-			prisma.championMastery.findMany({ where: { puuid }, select: { championId: true, championPoints: true } }),
-			prisma.otpOverride.findFirst({ where: { guildId, puuid } })
+			prisma.orm.public.MatchParticipant
+				.where({ puuid })
+				.where((participant) => participant.match.some((match) => match.queueId.in(SR_QUEUE_IDS)))
+				.select('championId', 'championName', 'win')
+				.include('match', (match) => match.select('gameStartTimestamp'))
+				.all()
+				.then((rows) => rows
+					.sort((left, right) => (right.match?.gameStartTimestamp.getTime() ?? 0) - (left.match?.gameStartTimestamp.getTime() ?? 0))
+					.slice(0, 100)),
+			prisma.orm.public.ChampionMastery.where({ puuid }).select('championId', 'championPoints').all(),
+			prisma.orm.public.OtpOverride.where({ guildId, puuid }).first()
 		]);
 
 		const champions = aggregateChampions(srRows);

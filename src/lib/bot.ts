@@ -1,6 +1,9 @@
 import { container, LogLevel, SapphireClient } from '@sapphire/framework';
 import { GatewayIntentBits, Partials } from 'discord.js';
 import { prisma } from './prisma.js';
+import { closeRedisConnection } from './redis.js';
+import { closeRiotDataQueueProducer } from './riot/data-sync-queue.js';
+import { stopPlayerAutomationWorker } from './player/automation-queue.js';
 import { instrumentLogger, telemetry } from './telemetry.js';
 import { stopCronJobs } from './scheduler.js';
 
@@ -101,11 +104,28 @@ export function getBotClient(): SapphireClient | null {
 }
 
 export async function stopBot(): Promise<void> {
-	stopCronJobs();
+	const errors: unknown[] = [];
+	await stopCronJobs().catch((error: unknown) => errors.push(error));
+	await stopPlayerAutomationWorker().catch((error: unknown) => errors.push(error));
 	if (client) {
 		const current = client;
 		client = null;
-		await current.destroy();
+		await current.destroy().catch((error: unknown) => errors.push(error));
 	}
-	await prisma.$disconnect();
+	try {
+		await closeRiotDataQueueProducer();
+	} catch (error) {
+		errors.push(error);
+	}
+	try {
+		await prisma.close();
+	} catch (error) {
+		errors.push(error);
+	}
+	try {
+		await closeRedisConnection();
+	} catch (error) {
+		errors.push(error);
+	}
+	if (errors.length) throw new AggregateError(errors, 'One or more CapyGG shutdown tasks failed.');
 }

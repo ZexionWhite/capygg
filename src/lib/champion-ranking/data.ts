@@ -1,6 +1,7 @@
 import { container } from '@sapphire/framework';
 import type { Guild } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { QUEUES } from '../constants.js';
 import { championDisplayNames, dataDragonVersion } from '../ddragon.js';
 import { freshIcons } from '../leaderboard/data.js';
@@ -9,6 +10,8 @@ import { aggregateChampions, cleanDisplayName, detectOtp, formatRelativeTime, RE
 import type { ChampionCatalogEntry } from '../riot/champion-catalog.js';
 import { adjustedPerformance, eloNorm, gameImpact, gameScore, masteryNorm, MIN_RECENT_GAMES, powerScore, queueWeight, RANKED_QUEUE_IDS, RECENT_WINDOW_DAYS, type GameSide, type WeightedGame } from './score.js';
 import type { ChampionBoardData, ChampionBoardEntry, ChampionBoardMode, SelfBar } from './render.js';
+
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const log = createLogger('champion-ranking');
 
@@ -61,7 +64,11 @@ const boardCache = new Map<string, { at: number; board: ChampionBoard }>();
 
 /** Id de Data Dragon del campeón: primero el que guardan las partidas, si no se deduce del nombre. */
 export async function resolveBoardChampion(champion: ChampionCatalogEntry): Promise<BoardChampion> {
-	const fromMatches = await container.prisma.matchParticipant.findFirst({ where: { championId: champion.id }, select: { championName: true } }).catch(() => null);
+	const fromMatches = await container.prisma.orm.public.MatchParticipant
+		.where({ championId: champion.id })
+		.select('championName')
+		.first()
+		.catch(() => null);
 	if (fromMatches?.championName) return { id: champion.id, name: champion.name, key: fromMatches.championName };
 
 	const normalized = normalizeKey(champion.name);
@@ -89,7 +96,7 @@ export async function loadChampionBoard(guild: Guild, champion: BoardChampion, m
 
 	if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
 
-	const linked: RiotAccount[] = (await container.prisma.riotAccount.findMany()).filter((account: RiotAccount) => guild.members.cache.has(account.discordId));
+	const linked: RiotAccount[] = (await container.prisma.orm.public.RiotAccount.all()).filter((account: RiotAccount) => guild.members.cache.has(account.discordId));
 	const board: ChampionBoard = {
 		mode,
 		champion,
@@ -118,7 +125,10 @@ export async function loadChampionBoard(guild: Guild, champion: BoardChampion, m
 async function loadElos(puuids: string[]): Promise<Map<string, { tier: string; division: string; lp: number }>> {
 	if (puuids.length === 0) return new Map();
 
-	const snapshots = await container.prisma.rankSnapshot.findMany({ where: { puuid: { in: puuids }, queue: { in: [QUEUES.SOLO, QUEUES.FLEX] } } });
+	const snapshots = await container.prisma.orm.public.RankSnapshot
+		.where((snapshot) => snapshot.puuid.in(puuids))
+		.where((snapshot) => snapshot.queue.in([QUEUES.SOLO, QUEUES.FLEX]))
+		.all();
 	const elos = new Map<string, { tier: string; division: string; lp: number }>();
 
 	for (const queue of [QUEUES.FLEX, QUEUES.SOLO]) {
@@ -133,7 +143,12 @@ async function loadElos(puuids: string[]): Promise<Map<string, { tier: string; d
 async function fillMasteryRows(board: ChampionBoard, accounts: RiotAccount[]): Promise<void> {
 	const puuids = accounts.map((account) => account.puuid);
 	const [masteries, elos] = await Promise.all([
-		container.prisma.championMastery.findMany({ where: { championId: board.champion.id, puuid: { in: puuids }, championPoints: { gt: 0 } }, orderBy: { championPoints: 'desc' } }),
+		container.prisma.orm.public.ChampionMastery
+			.where({ championId: board.champion.id })
+			.where((mastery) => mastery.puuid.in(puuids))
+			.where((mastery) => mastery.championPoints.gt(0))
+			.orderBy((mastery) => mastery.championPoints.desc())
+			.all(),
 		loadElos(puuids)
 	]);
 
@@ -177,28 +192,22 @@ async function fillPowerRows(board: ChampionBoard, accounts: RiotAccount[]): Pro
 	const recentSince = Date.now() - RECENT_WINDOW_DAYS * DAY_MS;
 
 	// Todas las rankeds guardadas con el campeón: las estadísticas se acumulan, la ventana de 30 días solo es el requisito de actividad.
-	const participations = await prisma.matchParticipant.findMany({
-		where: { championId: board.champion.id, puuid: { in: puuids }, match: { queueId: { in: [...RANKED_QUEUE_IDS] }, gameDuration: { gte: REMAKE_MAX_SECONDS + 1 } } },
-		select: {
-			matchId: true,
-			puuid: true,
-			win: true,
-			kills: true,
-			deaths: true,
-			assists: true,
-			teamId: true,
-			teamPosition: true,
-			totalDamageDealtToChampions: true,
-			goldEarned: true,
-			totalMinionsKilled: true,
-			neutralMinionsKilled: true,
-			visionScore: true,
-			match: { select: { queueId: true, gameStartTimestamp: true } }
-		}
-	});
+	const participations = await prisma.orm.public.MatchParticipant
+		.where({ championId: board.champion.id })
+		.where((participant) => participant.puuid.in(puuids))
+		.where((participant) => participant.match.some((match) =>
+			match.queueId.in([...RANKED_QUEUE_IDS])
+		))
+		.where((participant) => participant.match.some((match) =>
+			match.gameDuration.gte(REMAKE_MAX_SECONDS + 1)
+		))
+		.select('matchId', 'puuid', 'win', 'kills', 'deaths', 'assists', 'teamId', 'teamPosition', 'totalDamageDealtToChampions', 'goldEarned', 'totalMinionsKilled', 'neutralMinionsKilled', 'visionScore')
+		.include('match', (match) => match.select('queueId', 'gameStartTimestamp'))
+		.all();
 
 	const gamesByPuuid = new Map<string, OwnGame[]>();
 	for (const row of participations) {
+		if (!row.match) continue;
 		const game: OwnGame = {
 			puuid: row.puuid,
 			matchId: row.matchId,
@@ -229,10 +238,10 @@ async function fillPowerRows(board: ChampionBoard, accounts: RiotAccount[]): Pro
 	const lobbies = new Map<string, GameSide[]>();
 	for (let index = 0; index < matchIds.length; index += LOBBY_CHUNK_SIZE) {
 		const chunk = matchIds.slice(index, index + LOBBY_CHUNK_SIZE);
-		const lobbyRows = await prisma.matchParticipant.findMany({
-			where: { matchId: { in: chunk } },
-			select: { matchId: true, puuid: true, kills: true, deaths: true, assists: true, teamId: true, teamPosition: true, totalDamageDealtToChampions: true, goldEarned: true, totalMinionsKilled: true, neutralMinionsKilled: true, visionScore: true }
-		});
+		const lobbyRows = await prisma.orm.public.MatchParticipant
+			.where((participant) => participant.matchId.in(chunk))
+			.select('matchId', 'puuid', 'kills', 'deaths', 'assists', 'teamId', 'teamPosition', 'totalDamageDealtToChampions', 'goldEarned', 'totalMinionsKilled', 'neutralMinionsKilled', 'visionScore')
+			.all();
 		for (const row of lobbyRows) {
 			const list = lobbies.get(row.matchId);
 			if (list) list.push(toSide(row));
@@ -242,7 +251,11 @@ async function fillPowerRows(board: ChampionBoard, accounts: RiotAccount[]): Pro
 
 	const [elos, masteries] = await Promise.all([
 		loadElos(qualified),
-		prisma.championMastery.findMany({ where: { championId: board.champion.id, puuid: { in: qualified } }, select: { puuid: true, championPoints: true } })
+		prisma.orm.public.ChampionMastery
+			.where({ championId: board.champion.id })
+			.where((mastery) => mastery.puuid.in(qualified))
+			.select('puuid', 'championPoints')
+			.all()
 	]);
 	const pointsByPuuid = new Map(masteries.map((mastery) => [mastery.puuid, mastery.championPoints]));
 
@@ -401,7 +414,7 @@ async function missingMessage(board: ChampionBoard, viewerId: string): Promise<{
 		return { headline, detail: `Todavía no tenés puntos de maestría con ${champion}. Jugá unas partidas y volvé a mirar.` };
 	}
 
-	const account = await container.prisma.riotAccount.findUnique({ where: { discordId: viewerId }, select: { puuid: true } });
+	const account = await container.prisma.orm.public.RiotAccount.where({ discordId: viewerId }).select('puuid').first();
 	const recent = account ? (board.recentGames.get(account.puuid) ?? 0) : 0;
 	const progress = recent > 0 ? ` Ya llevás ${recent} de ${MIN_RECENT_GAMES}, ¡dale que falta poco!` : '';
 	return { headline, detail: `Tenés que jugar al menos ${MIN_RECENT_GAMES} rankeds con ${champion} en los últimos ${RECENT_WINDOW_DAYS} días.${progress}` };
@@ -414,14 +427,17 @@ async function resolveOtp(board: ChampionBoard, guildId: string, puuid: string):
 	try {
 		const { prisma } = container;
 		const [srRows, masteries, override] = await Promise.all([
-			prisma.matchParticipant.findMany({
-				where: { puuid, match: { queueId: { in: SR_QUEUE_IDS } } },
-				orderBy: { match: { gameStartTimestamp: 'desc' } },
-				take: 100,
-				select: { championId: true, championName: true, win: true }
-			}),
-			prisma.championMastery.findMany({ where: { puuid }, select: { championId: true, championPoints: true } }),
-			prisma.otpOverride.findFirst({ where: { guildId, puuid, championId: board.champion.id } })
+			prisma.orm.public.MatchParticipant
+				.where({ puuid })
+				.where((participant) => participant.match.some((match) => match.queueId.in(SR_QUEUE_IDS)))
+				.select('championId', 'championName', 'win')
+				.include('match', (match) => match.select('gameStartTimestamp'))
+				.all()
+				.then((rows) => rows
+					.sort((left, right) => (right.match?.gameStartTimestamp.getTime() ?? 0) - (left.match?.gameStartTimestamp.getTime() ?? 0))
+					.slice(0, 100)),
+			prisma.orm.public.ChampionMastery.where({ puuid }).select('championId', 'championPoints').all(),
+			prisma.orm.public.OtpOverride.where({ guildId, puuid, championId: board.champion.id }).first()
 		]);
 
 		const otp = detectOtp(aggregateChampions(srRows), srRows.length, masteries);

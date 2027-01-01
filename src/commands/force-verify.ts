@@ -70,31 +70,29 @@ export class ForceVerifyCommand extends Command {
 
 			const account = await riotClient.getAccountByRiotId(gameName, tagLine, region, 'critical');
 			const summoner = await riotClient.getSummonerByPuuid(account.puuid, region, 'critical');
-			const linkedAccount = await this.container.prisma.riotAccount.findUnique({ where: { puuid: account.puuid } });
+			const linkedAccount = await this.container.prisma.orm.public.RiotAccount.where({ puuid: account.puuid }).first();
 			if (linkedAccount && linkedAccount.discordId !== user.id) {
 				return interaction.editReply(
 					noticeMessage('error', 'Esa cuenta de Riot ya está vinculada a otra persona. Si corresponde, desvinculala primero con `/force-unlink`.', 'Cuenta en uso')
 				);
 			}
 
-			await this.container.prisma.$transaction(async (transaction) => {
-				await transaction.verificationChallenge.deleteMany({ where: { discordId: user.id } });
-				await transaction.riotAccount.deleteMany({ where: { discordId: user.id } });
-				await transaction.riotAccount.create({
-					data: {
-						puuid: account.puuid,
-						discordId: user.id,
-						gameName: account.gameName,
-						tagLine: account.tagLine,
-						region,
-						profileIconId: summoner.profileIconId,
-						summonerLevel: summoner.summonerLevel
-					}
+			await this.container.prisma.transaction(async (transaction) => {
+				await transaction.orm.public.VerificationChallenge.where({ discordId: user.id }).deleteAll();
+				await transaction.orm.public.RiotAccount.where({ discordId: user.id }).deleteAll();
+				await transaction.orm.public.RiotAccount.create({
+					puuid: account.puuid,
+					discordId: user.id,
+					gameName: account.gameName,
+					tagLine: account.tagLine,
+					region,
+					profileIconId: summoner.profileIconId,
+					summonerLevel: summoner.summonerLevel
 				});
 			});
 
 			// Región (y se saca la de la cuenta anterior), elo, posición, OTP y colas: todo en un solo paso.
-			const linked = await this.container.prisma.riotAccount.findUniqueOrThrow({ where: { puuid: account.puuid } });
+			const linked = await this.container.prisma.orm.public.RiotAccount.where({ puuid: account.puuid }).firstOrThrow();
 			let sync: Awaited<ReturnType<typeof applyAccountToGuild>> | null = null;
 			try {
 				sync = await applyAccountToGuild(interaction.guild, member, linked);

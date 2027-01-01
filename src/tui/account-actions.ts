@@ -22,7 +22,7 @@ function rolesSummary(changes: Awaited<ReturnType<typeof refreshPlayerAutomation
  * así que usa directamente las funciones del bot. Devuelve el texto para mostrar o tira un Error.
  */
 export async function runAccountAction(puuid: string, action: AccountAction): Promise<string> {
-	const account = await container.prisma.riotAccount.findUnique({ where: { puuid } });
+	const account = await container.prisma.orm.public.RiotAccount.first({ puuid });
 	if (!account) throw new Error('Account not found (it may have been unlinked already).');
 
 	const label = `${account.gameName}#${account.tagLine}`;
@@ -55,24 +55,21 @@ export async function runAccountAction(puuid: string, action: AccountAction): Pr
 		case 'deleteData': {
 			// Borra lo sincronizado de Riot (maestría, partidas, rangos) y reinicia el estado de sync para que se vuelva a traer.
 			// La cuenta sigue vinculada. Los roles de posición, OTP y distinciones se recalculan en la próxima automatización.
-			await container.prisma.$transaction([
-				container.prisma.championMastery.deleteMany({ where: { puuid } }),
-				container.prisma.matchParticipant.deleteMany({ where: { puuid } }),
-				container.prisma.rankSnapshot.deleteMany({ where: { puuid } }),
-				container.prisma.riotAccount.update({
-					where: { puuid },
-					data: {
-						masterySyncedAt: null,
-						rankSyncedAt: null,
-						matchesSyncedAt: null,
-						matchHistoryBackfilledAt: null,
-						matchHistoryBackfillOffset: 0,
-						matchHistoryBackfillComplete: false
-					}
-				}),
-				// Partidas que quedaron sin ningún participante guardado.
-				container.prisma.matchRecord.deleteMany({ where: { participants: { none: {} } } })
-			]);
+			await container.prisma.transaction(async (tx) => {
+				await tx.orm.public.ChampionMastery.where({ puuid }).deleteAll();
+				await tx.orm.public.MatchParticipant.where({ puuid }).deleteAll();
+				await tx.orm.public.RankSnapshot.where({ puuid }).deleteAll();
+				const updated = await tx.orm.public.RiotAccount.where({ puuid }).updateFirst({
+					masterySyncedAt: null,
+					rankSyncedAt: null,
+					matchesSyncedAt: null,
+					matchHistoryBackfilledAt: null,
+					matchHistoryBackfillOffset: 0,
+					matchHistoryBackfillComplete: false
+				});
+				if (!updated) throw new Error('Account not found (it may have been unlinked already).');
+				await tx.orm.public.MatchRecord.where((match) => match.participants.none()).deleteAll();
+			});
 			return `Synced data deleted for ${label}; it will be fetched again by the next syncs.`;
 		}
 	}

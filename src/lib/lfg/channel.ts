@@ -15,7 +15,7 @@ export function missingChannelPermissions(guild: Guild, channel: GuildTextBasedC
 
 /** Canal donde se publican /lfg y /duo: el configurado con /set-lfg-channel o, si no hay, el actual. */
 export async function resolveLfgChannel(guild: Guild, fallback: Channel | null): Promise<{ channel: GuildTextBasedChannel } | { error: string }> {
-	const stored = await container.prisma.guild.findUnique({ where: { id: guild.id } });
+	const stored = await container.prisma.orm.public.Guild.where({ id: guild.id }).first();
 	const configured = stored?.lfgChannelId ? await guild.channels.fetch(stored.lfgChannelId).catch(() => null) : null;
 	const channel = configured ?? fallback;
 

@@ -11,16 +11,21 @@ const optedOut = new Set<string>();
 let optOutsLoaded: Promise<void> | null = null;
 
 function loadOptOuts(): Promise<void> {
-	optOutsLoaded ??= container.prisma.aiOptOut
-		.findMany({ select: { discordId: true } })
-		.then((rows: Array<{ discordId: string }>) => {
+	const existing = optOutsLoaded;
+	if (existing) return existing;
+
+	const loading = container.prisma.orm.public.AiOptOut.select('discordId')
+		.all()
+		.toArray()
+		.then((rows) => {
 			for (const row of rows) optedOut.add(row.discordId);
 		})
 		.catch((error: unknown) => {
 			optOutsLoaded = null;
 			container.logger.warn('No pude leer las exclusiones de la IA.', error);
 		});
-	return optOutsLoaded;
+	optOutsLoaded = loading;
+	return loading;
 }
 
 /** Las personas excluidas no entran al contexto de la IA ni reciben respuestas de ella (se les contesta con las reglas de siempre). */
@@ -30,8 +35,8 @@ export async function isOptedOut(discordId: string): Promise<boolean> {
 }
 
 export async function setOptOut(discordId: string, value: boolean): Promise<void> {
-	if (value) await container.prisma.aiOptOut.upsert({ where: { discordId }, create: { discordId }, update: {} });
-	else await container.prisma.aiOptOut.deleteMany({ where: { discordId } });
+	if (value) await container.prisma.orm.public.AiOptOut.upsert({ create: { discordId }, update: {} });
+	else await container.prisma.orm.public.AiOptOut.where({ discordId }).deleteAll();
 
 	await loadOptOuts();
 	if (value) optedOut.add(discordId);
@@ -46,7 +51,11 @@ export interface AiNoteRow {
 }
 
 export async function getNotes(guildId: string, limit = 12): Promise<AiNoteRow[]> {
-	return container.prisma.aiNote.findMany({ where: { guildId }, orderBy: { id: 'desc' }, take: limit, select: { id: true, text: true } });
+	return container.prisma.orm.public.AiNote.where({ guildId })
+		.orderBy((note) => note.id.desc())
+		.limit(limit)
+		.select('id', 'text')
+		.all();
 }
 
 export type AddNoteResult = { ok: true; note: AiNoteRow } | { ok: false; reason: 'empty' | 'limit' };
@@ -54,14 +63,15 @@ export type AddNoteResult = { ok: true; note: AiNoteRow } | { ok: false; reason:
 export async function addNote(guildId: string, rawText: string, createdBy: string): Promise<AddNoteResult> {
 	const text = rawText.replace(/\s+/g, ' ').trim().slice(0, MAX_NOTE_CHARS);
 	if (text.length < 3) return { ok: false, reason: 'empty' };
-	if ((await container.prisma.aiNote.count({ where: { guildId } })) >= MAX_NOTES_PER_GUILD) return { ok: false, reason: 'limit' };
+	const { count } = await container.prisma.orm.public.AiNote.where({ guildId }).aggregate((aggregate) => ({ count: aggregate.count() }));
+	if (count >= MAX_NOTES_PER_GUILD) return { ok: false, reason: 'limit' };
 
-	const note = await container.prisma.aiNote.create({ data: { guildId, text, createdBy }, select: { id: true, text: true } });
+	const note = await container.prisma.orm.public.AiNote.select('id', 'text').create({ guildId, text, createdBy });
 	return { ok: true, note };
 }
 
 export async function deleteNote(guildId: string, id: number): Promise<boolean> {
-	return (await container.prisma.aiNote.deleteMany({ where: { guildId, id } })).count > 0;
+	return (await container.prisma.orm.public.AiNote.where({ guildId, id }).deleteAndCount()) > 0;
 }
 
 /* --------------------- feedback por reacciones ---------------------------- */
@@ -77,18 +87,22 @@ export function reactionScore(emojiName: string | null | undefined): number {
 
 /** Guarda un mensaje de la IA para ver cómo cae. Solo se guarda lo que escribió el bot, nunca lo de los usuarios. */
 export async function recordAiMessage(messageId: string, guildId: string, text: string): Promise<void> {
-	await container.prisma.aiFeedback.upsert({ where: { messageId }, create: { messageId, guildId, text: text.slice(0, 400) }, update: {} });
+	await container.prisma.orm.public.AiFeedback.upsert({ create: { messageId, guildId, text: text.slice(0, 400) }, update: {} });
 
 	// Limpieza ocasional de lo viejo.
 	if (Math.random() < 0.05) {
-		await container.prisma.aiFeedback.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - FEEDBACK_KEEP_MS) } } }).catch(() => null);
+		await Promise.resolve(
+			container.prisma.orm.public.AiFeedback.where((feedback) => feedback.createdAt.lt(new Date(Date.now() - FEEDBACK_KEEP_MS))).deleteAll()
+		).catch(() => null);
 	}
 }
 
 /** Suma (o resta) puntos a un mensaje de la IA. Devuelve `false` si ese mensaje no era de la IA. */
 export async function addFeedback(messageId: string, delta: number): Promise<boolean> {
-	const updated = await container.prisma.aiFeedback.updateMany({ where: { messageId }, data: { score: { increment: delta } } });
-	return updated.count > 0;
+	const updated = await container.prisma.orm.public.AiFeedback.where({ messageId }).updateAndCount((feedback, { fns }) => ({
+		score: fns.raw`${feedback.score} + ${delta}`.returns('pg/int4@1')
+	}));
+	return updated > 0;
 }
 
 export interface FeedbackSamples {
@@ -100,8 +114,20 @@ export interface FeedbackSamples {
 export async function feedbackSamples(guildId: string, likedCount = 5, dislikedCount = 3): Promise<FeedbackSamples> {
 	const since = new Date(Date.now() - SAMPLE_WINDOW_MS);
 	const [liked, disliked] = await Promise.all([
-		container.prisma.aiFeedback.findMany({ where: { guildId, createdAt: { gte: since }, score: { gte: 2 } }, orderBy: { score: 'desc' }, take: likedCount, select: { text: true } }),
-		container.prisma.aiFeedback.findMany({ where: { guildId, createdAt: { gte: since }, score: { lte: -1 } }, orderBy: { score: 'asc' }, take: dislikedCount, select: { text: true } })
+		container.prisma.orm.public.AiFeedback.where({ guildId })
+			.where((feedback) => feedback.createdAt.gte(since))
+			.where((feedback) => feedback.score.gte(2))
+			.orderBy((feedback) => feedback.score.desc())
+			.limit(likedCount)
+			.select('text')
+			.all(),
+		container.prisma.orm.public.AiFeedback.where({ guildId })
+			.where((feedback) => feedback.createdAt.gte(since))
+			.where((feedback) => feedback.score.lte(-1))
+			.orderBy((feedback) => feedback.score.asc())
+			.limit(dislikedCount)
+			.select('text')
+			.all()
 	]);
-	return { liked: liked.map((row: { text: string }) => row.text), disliked: disliked.map((row: { text: string }) => row.text) };
+	return { liked: liked.map((row) => row.text), disliked: disliked.map((row) => row.text) };
 }

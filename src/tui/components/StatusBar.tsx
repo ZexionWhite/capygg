@@ -7,9 +7,10 @@ interface StatusBarProps {
 	botReady: boolean;
 	botError: string | null;
 	metrics: ReturnType<typeof getMetricsSnapshot>;
+	compact: boolean;
 }
 
-export function StatusBar({ botReady, botError, metrics }: StatusBarProps) {
+export function StatusBar({ botReady, botError, metrics, compact }: StatusBarProps) {
 	return (
 		<Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={C.border} paddingX={1} flexShrink={0}>
 			<Box flexDirection="row" justifyContent="space-between">
@@ -25,7 +26,11 @@ export function StatusBar({ botReady, botError, metrics }: StatusBarProps) {
 				<Box flexDirection="row">
 					{metrics.map((metric) => (
 						<Box key={metric.provider} flexDirection="row">
-							<Text color={C.muted}>{providerShortLabel(metric.provider)} </Text>
+							<Text color={C.muted}>
+								{compact
+									? ({ riot: 'R', discord: 'DC', ddragon: 'DD', communitydragon: 'CD' } as const)[metric.provider]
+									: providerShortLabel(metric.provider)}{' '}
+							</Text>
 							<Text color={requestsPerMinuteColor(metric.requestsPerMinute)} bold>
 								{metric.requestsPerMinute}/m
 							</Text>
@@ -35,7 +40,9 @@ export function StatusBar({ botReady, botError, metrics }: StatusBarProps) {
 				</Box>
 			</Box>
 
-			<Text color={C.muted}>↑↓ select · Tab next section · / search · Ctrl+P command palette · R refresh · Q quit</Text>
+			<Text color={C.muted}>
+				{compact ? '1-0 navigate · ↑↓ select · / search · Ctrl+P commands · Q quit' : '↑↓ select · Tab next section · / search · Ctrl+P command palette · R refresh · Q quit'}
+			</Text>
 		</Box>
 	);
 }

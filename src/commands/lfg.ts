@@ -60,7 +60,7 @@ export class LfgCommand extends Command {
 			if (!isLfgQueue(queueValue)) return interaction.editReply(noticeMessage('error', 'Ese tipo de partida no existe. Elegí uno de la lista.'));
 			const queue = LFG_QUEUES[queueValue];
 
-			const host = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const host = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (!host) {
 				return interaction.editReply(noticeMessage('warning', 'Para buscar partida primero tenés que vincular tu cuenta desde el panel de verificación.', 'Verificá tu cuenta'));
 			}
@@ -77,7 +77,7 @@ export class LfgCommand extends Command {
 				if (user && !user.bot && user.id !== interaction.user.id) mentioned.set(user.id, user);
 			}
 
-			const accounts = await this.container.prisma.riotAccount.findMany({ where: { discordId: { in: [...mentioned.keys()] } } });
+			const accounts = await this.container.prisma.orm.public.RiotAccount.where((account) => account.discordId.in([...mentioned.keys()])).all();
 			const verified = new Set(accounts.map((account) => account.discordId));
 			const unverified = [...mentioned.values()].filter((user) => !verified.has(user.id));
 			if (unverified.length > 0) {

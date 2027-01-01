@@ -33,8 +33,7 @@ export class SetupCommand extends Command {
 		}
 
 		try {
-			await this.container.prisma.guild.upsert({
-				where: { id: guild.id },
+			await this.container.prisma.orm.public.Guild.upsert({
 				create: { id: guild.id },
 				update: {}
 			});

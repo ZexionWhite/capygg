@@ -1,4 +1,5 @@
-import { container } from '@sapphire/framework';
+import { and, or } from '@prisma/orm-postgres/orm-client';
+import { db } from '../../prisma/db.js';
 import { createLogger } from '../logger.js';
 import {
 	BEHAVIOR_ANALYSIS_VERSION,
@@ -20,7 +21,7 @@ const BEHAVIOR_PROCESSING_STALE_MS = 15 * 60_000;
 const inFlightBehaviorAccounts = new Set<string>();
 const inFlightBehaviorJobs = new Set<number>();
 
-type BehaviorTransaction = Parameters<Parameters<typeof container.prisma.$transaction>[0]>[0];
+type BehaviorTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface BehaviorQueueResult {
 	processed: boolean;
@@ -41,12 +42,12 @@ async function enqueueParticipants(
 		championName: string;
 		teamPosition: string | null;
 		individualPosition: string | null;
-		match: { queueId: number; gameStartTimestamp: Date };
+		match: { queueId: number; gameStartTimestamp: Date } | null;
 	}>
 ): Promise<void> {
 	for (const participant of participants) {
-		await tx.playerMatchBehavior.upsert({
-			where: { matchId_puuid: { matchId: participant.matchId, puuid: participant.puuid } },
+		if (!participant.match) throw new Error(`Stored match ${participant.matchId} is missing for participant ${participant.puuid}.`);
+		await tx.orm.public.PlayerMatchBehavior.where({ matchId: participant.matchId, puuid: participant.puuid }).upsert({
 			create: {
 				matchId: participant.matchId,
 				puuid: participant.puuid,
@@ -63,86 +64,49 @@ async function enqueueParticipants(
 
 /** Enqueues only participants whose PUUID belongs to a currently linked Riot account. */
 export async function enqueueBehaviorForMatch(tx: BehaviorTransaction, matchId: string): Promise<number> {
-	const linkedAccounts = await tx.riotAccount.findMany({ select: { puuid: true } });
+	const linkedAccounts = await tx.orm.public.RiotAccount.select('puuid').all();
 	if (linkedAccounts.length === 0) return 0;
-	const participants = await tx.matchParticipant.findMany({
-		where: { matchId, puuid: { in: linkedAccounts.map(({ puuid }) => puuid) } },
-		select: {
-			matchId: true,
-			puuid: true,
-			championId: true,
-			championName: true,
-			teamPosition: true,
-			individualPosition: true,
-			match: { select: { queueId: true, gameStartTimestamp: true } }
-		}
-	});
+	const participants = await tx.orm.public.MatchParticipant
+		.where((participant) => and(participant.matchId.eq(matchId), participant.puuid.in(linkedAccounts.map(({ puuid }) => puuid))))
+		.select('matchId', 'puuid', 'championId', 'championName', 'teamPosition', 'individualPosition')
+		.include('match', (match) => match.select('queueId', 'gameStartTimestamp'))
+		.all();
 	await enqueueParticipants(tx, participants);
 	return participants.length;
 }
 
 /** Adds one stable page of already-stored matches for a linked account to the shared background work queue. */
 export async function enqueueBehaviorBackfillPage(): Promise<BehaviorQueueResult> {
-	const account = await container.prisma.riotAccount.findFirst({
-		where: { behaviorBackfillComplete: false },
-		orderBy: [{ behaviorBackfillOffset: 'asc' }, { linkedAt: 'asc' }],
-		select: { puuid: true, behaviorBackfillOffset: true }
-	});
+	const account = await db.orm.public.RiotAccount
+		.where({ behaviorBackfillComplete: false })
+		.orderBy([(account) => account.behaviorBackfillOffset.asc(), (account) => account.linkedAt.asc()])
+		.select('puuid', 'behaviorBackfillOffset')
+		.first();
 	if (!account || inFlightBehaviorAccounts.has(account.puuid)) return { processed: false };
 
 	inFlightBehaviorAccounts.add(account.puuid);
 	try {
-		const participants = await container.prisma.matchParticipant.findMany({
-			where: {
-				puuid: account.puuid,
-				match: { rawMatchStatus: 'available' }
-			},
-			orderBy: { id: 'asc' },
-			skip: account.behaviorBackfillOffset,
-			take: BEHAVIOR_BACKFILL_PAGE_SIZE,
-			select: {
-				matchId: true,
-				puuid: true,
-				championId: true,
-				championName: true,
-				teamPosition: true,
-				individualPosition: true,
-				match: { select: { queueId: true, gameStartTimestamp: true } }
-			}
-		});
+		const participants = await db.orm.public.MatchParticipant
+			.where({ puuid: account.puuid })
+			.where((participant) => participant.match.some((match) => match.rawMatchStatus.eq('available')))
+			.orderBy((participant) => participant.id.asc())
+			.offset(account.behaviorBackfillOffset)
+			.limit(BEHAVIOR_BACKFILL_PAGE_SIZE)
+			.select('matchId', 'puuid', 'championId', 'championName', 'teamPosition', 'individualPosition')
+			.include('match', (match) => match.select('queueId', 'gameStartTimestamp'))
+			.all();
 
-		await container.prisma.$transaction((tx) => enqueueParticipants(tx, participants));
+		await db.transaction((tx) => enqueueParticipants(tx, participants));
 
-		await container.prisma.riotAccount.update({
-			where: { puuid: account.puuid },
-			data: {
-				behaviorBackfillOffset: account.behaviorBackfillOffset + participants.length,
-				...(participants.length < BEHAVIOR_BACKFILL_PAGE_SIZE ? { behaviorBackfillComplete: true } : {})
-			}
+		const updated = await db.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst({
+			behaviorBackfillOffset: account.behaviorBackfillOffset + participants.length,
+			...(participants.length < BEHAVIOR_BACKFILL_PAGE_SIZE ? { behaviorBackfillComplete: true } : {})
 		});
+		if (!updated) throw new Error(`Riot account ${account.puuid} was not found while advancing its behavior backfill.`);
 		return { processed: true, queued: participants.length };
 	} finally {
 		inFlightBehaviorAccounts.delete(account.puuid);
 	}
-}
-
-function readyMatchFilter() {
-	return {
-		is: {
-			OR: [{ timelineDataStatus: { in: ['available', 'unavailable'] } }, { timelineStatus: 'unavailable', timelineJson: null }]
-		}
-	};
-}
-
-function claimFilter(status: string, id: number, now: Date, staleBefore: Date, algorithmVersion: number) {
-	if (status === 'pending') return { id, status: 'pending' };
-	if (status === 'retry') return { id, status: 'retry', nextAttemptAt: { lte: now } };
-	if (status === 'available') return { id, status: 'available', algorithmVersion: { lt: algorithmVersion } };
-	return {
-		id,
-		status: 'processing',
-		OR: [{ processingStartedAt: null }, { processingStartedAt: { lte: staleBefore } }]
-	};
 }
 
 async function persistProfileSnapshots(
@@ -197,18 +161,16 @@ async function persistProfileSnapshots(
 	];
 
 	for (const scope of scopes) {
-		const rows = await tx.playerMatchBehavior.findMany({
-			where: {
-				puuid: job.puuid,
-				status: 'available',
-				algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
-				gameStartTimestamp: { lte: job.gameStartTimestamp },
-				...scope.where
-			},
-			orderBy: [{ gameStartTimestamp: 'desc' }, { matchId: 'desc' }],
-			take: Math.max(...BEHAVIOR_PROFILE_WINDOWS),
-			select: { matchId: true, gameStartTimestamp: true, championId: true, championName: true, metricsJson: true }
-		});
+		const rows = await tx.orm.public.PlayerMatchBehavior
+			.where({ puuid: job.puuid, status: 'available', algorithmVersion: BEHAVIOR_ANALYSIS_VERSION })
+			.where((behavior) => behavior.gameStartTimestamp.lte(job.gameStartTimestamp))
+			.with((query) => scope.where.queueId !== undefined && query.where({ queueId: scope.where.queueId }))
+			.with((query) => scope.where.role !== undefined && query.where({ role: scope.where.role }))
+			.with((query) => scope.where.championId !== undefined && query.where({ championId: scope.where.championId }))
+			.orderBy([(behavior) => behavior.gameStartTimestamp.desc(), (behavior) => behavior.matchId.desc()])
+			.limit(Math.max(...BEHAVIOR_PROFILE_WINDOWS))
+			.select('matchId', 'gameStartTimestamp', 'championId', 'championName', 'metricsJson')
+			.all();
 		const samples: BehaviorSample[] = [];
 		for (const row of rows) {
 			if (row.metricsJson === null) {
@@ -231,40 +193,38 @@ async function persistProfileSnapshots(
 		for (const windowSize of BEHAVIOR_PROFILE_WINDOWS) {
 			if (samples.length === 0) continue;
 			const summary = summarizeBehaviorProfile(samples, windowSize, scope.profileKey);
-			const unique = {
-				puuid_profileKey_windowSize_asOfMatchId_algorithmVersion: {
+			await tx.orm.public.PlayerBehaviorSnapshot
+				.where({
 					puuid: job.puuid,
 					profileKey: scope.profileKey,
 					windowSize,
 					asOfMatchId: job.matchId,
 					algorithmVersion: BEHAVIOR_ANALYSIS_VERSION
-				}
-			};
-			await tx.playerBehaviorSnapshot.upsert({
-				where: unique,
-				create: {
-					puuid: job.puuid,
-					profileKey: scope.profileKey,
-					queueId: scope.queueId,
-					role: scope.role,
-					championId: scope.championId,
-					windowSize,
-					sampleSize: summary.sampleSize,
-					asOfMatchId: job.matchId,
-					asOfTimestamp: job.gameStartTimestamp,
-					algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
-					metricsJson: JSON.stringify(summary.metrics),
-					patternsJson: JSON.stringify(summary.patterns),
-					trendJson: JSON.stringify(summary.trends)
-				},
-				update: {
-					sampleSize: summary.sampleSize,
-					asOfTimestamp: job.gameStartTimestamp,
-					metricsJson: JSON.stringify(summary.metrics),
-					patternsJson: JSON.stringify(summary.patterns),
-					trendJson: JSON.stringify(summary.trends)
-				}
-			});
+				})
+				.upsert({
+					create: {
+						puuid: job.puuid,
+						profileKey: scope.profileKey,
+						queueId: scope.queueId,
+						role: scope.role,
+						championId: scope.championId,
+						windowSize,
+						sampleSize: summary.sampleSize,
+						asOfMatchId: job.matchId,
+						asOfTimestamp: job.gameStartTimestamp,
+						algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
+						metricsJson: JSON.stringify(summary.metrics),
+						patternsJson: JSON.stringify(summary.patterns),
+						trendJson: JSON.stringify(summary.trends)
+					},
+					update: {
+						sampleSize: summary.sampleSize,
+						asOfTimestamp: job.gameStartTimestamp,
+						metricsJson: JSON.stringify(summary.metrics),
+						patternsJson: JSON.stringify(summary.patterns),
+						trendJson: JSON.stringify(summary.trends)
+					}
+				});
 		}
 	}
 }
@@ -273,64 +233,68 @@ async function persistProfileSnapshots(
 export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 	const now = new Date();
 	const staleBefore = new Date(now.getTime() - BEHAVIOR_PROCESSING_STALE_MS);
-	const candidates = await container.prisma.playerMatchBehavior.findMany({
-		where: {
-			OR: [
-				{ status: 'pending' },
-				{ status: 'retry', nextAttemptAt: { lte: now } },
-				{ status: 'processing', OR: [{ processingStartedAt: null }, { processingStartedAt: { lte: staleBefore } }] },
-				{ status: 'available', algorithmVersion: { lt: BEHAVIOR_ANALYSIS_VERSION } }
-			],
-			match: readyMatchFilter()
-		},
-		orderBy: [{ match: { gameStartTimestamp: 'asc' } }, { createdAt: 'asc' }],
-		take: 30,
-		select: {
-			id: true,
-			puuid: true,
-			matchId: true,
-			queueId: true,
-			role: true,
-			championId: true,
-			championName: true,
-			gameStartTimestamp: true,
-			status: true,
-			attempts: true
-		}
-	});
+	const candidates = await db.orm.public.PlayerMatchBehavior
+		.where((job) =>
+			or(
+				job.status.eq('pending'),
+				and(job.status.eq('retry'), job.nextAttemptAt.lte(now)),
+				and(
+					job.status.eq('processing'),
+					or(job.processingStartedAt.isNull(), job.processingStartedAt.lte(staleBefore))
+				),
+				and(job.status.eq('available'), job.algorithmVersion.lt(BEHAVIOR_ANALYSIS_VERSION))
+			)
+		)
+		.where((job) =>
+			job.match.some((match) =>
+				or(
+					match.timelineDataStatus.in(['available', 'unavailable']),
+					and(match.timelineStatus.eq('unavailable'), match.timelineJson.isNull())
+				)
+			)
+		)
+		.orderBy([(job) => job.match.gameStartTimestamp.asc(), (job) => job.createdAt.asc()])
+		.limit(30)
+		.select('id', 'puuid', 'matchId', 'queueId', 'role', 'championId', 'championName', 'gameStartTimestamp', 'status', 'attempts')
+		.all();
 	const candidate = candidates.find((job) => !inFlightBehaviorJobs.has(job.id));
 	if (!candidate) return { processed: false };
 
-	const claim = await container.prisma.playerMatchBehavior.updateMany({
-		where: claimFilter(candidate.status, candidate.id, now, staleBefore, BEHAVIOR_ANALYSIS_VERSION),
-		data: {
+	const claim = await db.orm.public.PlayerMatchBehavior
+		.where({ id: candidate.id, status: candidate.status })
+		.with((query) => candidate.status === 'retry' && query.where((job) => job.nextAttemptAt.lte(now)))
+		.with((query) => candidate.status === 'available' && query.where((job) => job.algorithmVersion.lt(BEHAVIOR_ANALYSIS_VERSION)))
+		.with(
+			(query) =>
+				candidate.status === 'processing' &&
+				query.where((job) => or(job.processingStartedAt.isNull(), job.processingStartedAt.lte(staleBefore)))
+		)
+		.updateAndCount((job, { fns }) => ({
 			status: 'processing',
 			processingStartedAt: now,
-			attempts: { increment: 1 },
+			attempts: fns.raw`${job.attempts} + 1`.returns('pg/int4@1'),
 			nextAttemptAt: null,
 			lastError: null
-		}
-	});
-	if (claim.count !== 1) return { processed: false };
+		}));
+	if (claim !== 1) return { processed: false };
 
 	inFlightBehaviorJobs.add(candidate.id);
 	const attempts = candidate.attempts + 1;
 	try {
-		const row = await container.prisma.playerMatchBehavior.findUnique({
-			where: { id: candidate.id },
-			include: {
-				match: {
-					include: { participants: true, timelinePositions: true, timelineEvents: true }
-				}
-			}
-		});
+		const row = await db.orm.public.PlayerMatchBehavior
+			.include('match', (match) =>
+				match.include('participants').include('timelinePositions').include('timelineEvents')
+			)
+			.first({ id: candidate.id });
 		if (!row) return { processed: false };
-		const player = row.match.participants.find((participant) => participant.puuid === row.puuid);
+		if (!row.match) throw new Error(`Stored match ${row.matchId} is missing for behavior job ${row.id}.`);
+		const match = row.match;
+		const player = match.participants.find((participant) => participant.puuid === row.puuid);
 		if (!player) throw new Error(`Stored match participant ${row.puuid} is missing from ${row.matchId}.`);
 
-		const timelineAvailable = row.match.timelineDataStatus === 'available';
+		const timelineAvailable = match.timelineDataStatus === 'available';
 		const positions: BehaviorPosition[] = timelineAvailable
-			? row.match.timelinePositions.map((position) => ({
+			? match.timelinePositions.map((position) => ({
 					participantId: position.participantId,
 					timestamp: position.timestamp,
 					x: position.x,
@@ -342,7 +306,7 @@ export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 				}))
 			: [];
 		const events: BehaviorEvent[] = timelineAvailable
-			? row.match.timelineEvents.map((event) => ({
+			? match.timelineEvents.map((event) => ({
 					timestamp: event.timestamp,
 					type: event.type,
 					teamId: event.teamId,
@@ -357,7 +321,7 @@ export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 					y: event.y
 				}))
 			: [];
-		const participants = row.match.participants.map((participant) => ({
+		const participants = match.participants.map((participant) => ({
 			participantId: participant.participantId,
 			puuid: participant.puuid,
 			teamId: participant.teamId,
@@ -386,9 +350,9 @@ export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 			wardsKilled: participant.wardsKilled
 		}));
 		const result = analyzePlayerMatchBehavior({
-			mapId: row.match.mapId,
-			queueId: row.match.queueId,
-			durationSeconds: row.match.gameDuration,
+			mapId: match.mapId,
+			queueId: match.queueId,
+			durationSeconds: match.gameDuration,
 			playerPuuid: row.puuid,
 			participants,
 			positions,
@@ -396,48 +360,44 @@ export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 			timelineAvailable
 		});
 
-		await container.prisma.$transaction(async (tx) => {
-			await tx.playerMatchBehavior.update({
-				where: { id: row.id },
-				data: {
-					queueId: row.match.queueId,
-					role: normalizeBehaviorRole(player.teamPosition) ?? normalizeBehaviorRole(player.individualPosition),
-					championId: player.championId,
-					championName: player.championName,
-					gameStartTimestamp: row.match.gameStartTimestamp,
-					status: 'available',
-					processingStartedAt: null,
-					nextAttemptAt: null,
-					lastError: null,
-					algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
-					metricsJson: JSON.stringify(result.metrics),
-					patternsJson: JSON.stringify(result.patterns),
-					qualityJson: JSON.stringify(result.quality),
-					calculatedAt: new Date()
-				}
+		await db.transaction(async (tx) => {
+			const updated = await tx.orm.public.PlayerMatchBehavior.where({ id: row.id }).updateFirst({
+				queueId: match.queueId,
+				role: normalizeBehaviorRole(player.teamPosition) ?? normalizeBehaviorRole(player.individualPosition),
+				championId: player.championId,
+				championName: player.championName,
+				gameStartTimestamp: match.gameStartTimestamp,
+				status: 'available',
+				processingStartedAt: null,
+				nextAttemptAt: null,
+				lastError: null,
+				algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
+				metricsJson: JSON.stringify(result.metrics),
+				patternsJson: JSON.stringify(result.patterns),
+				qualityJson: JSON.stringify(result.quality),
+				calculatedAt: new Date()
 			});
+			if (!updated) throw new Error(`Player behavior job ${row.id} was not found while saving its analysis.`);
 			await persistProfileSnapshots(tx, {
 				puuid: row.puuid,
 				matchId: row.matchId,
-				queueId: row.match.queueId,
+				queueId: match.queueId,
 				role: normalizeBehaviorRole(player.teamPosition) ?? normalizeBehaviorRole(player.individualPosition),
 				championId: player.championId,
-				gameStartTimestamp: row.match.gameStartTimestamp
+				gameStartTimestamp: match.gameStartTimestamp
 			});
 		});
 		return { processed: true, status: 'available' };
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		const delay = retryDelay(attempts);
-		await container.prisma.playerMatchBehavior.update({
-			where: { id: candidate.id },
-			data: {
-				status: 'retry',
-				processingStartedAt: null,
-				nextAttemptAt: new Date(Date.now() + delay),
-				lastError: detail.slice(0, 500)
-			}
+		const updated = await db.orm.public.PlayerMatchBehavior.where({ id: candidate.id }).updateFirst({
+			status: 'retry',
+			processingStartedAt: null,
+			nextAttemptAt: new Date(Date.now() + delay),
+			lastError: detail.slice(0, 500)
 		});
+		if (!updated) throw new Error(`Player behavior job ${candidate.id} was not found while scheduling its retry.`);
 		logger.warn(`Behavior analysis failed for ${candidate.matchId}; retry scheduled.`, error);
 		return { processed: true, status: 'retry' };
 	} finally {
@@ -447,11 +407,11 @@ export async function processOnePlayerBehavior(): Promise<BehaviorQueueResult> {
 
 export async function summarizePlayerBehaviorBackfill(): Promise<string> {
 	const [pending, retry, available, unavailable, queuedAccounts] = await Promise.all([
-		container.prisma.playerMatchBehavior.count({ where: { status: 'pending' } }),
-		container.prisma.playerMatchBehavior.count({ where: { status: 'retry' } }),
-		container.prisma.playerMatchBehavior.count({ where: { status: 'available' } }),
-		container.prisma.playerMatchBehavior.count({ where: { status: 'unavailable' } }),
-		container.prisma.riotAccount.count({ where: { behaviorBackfillComplete: false } })
+		db.orm.public.PlayerMatchBehavior.where({ status: 'pending' }).aggregate((aggregate) => ({ count: aggregate.count() })),
+		db.orm.public.PlayerMatchBehavior.where({ status: 'retry' }).aggregate((aggregate) => ({ count: aggregate.count() })),
+		db.orm.public.PlayerMatchBehavior.where({ status: 'available' }).aggregate((aggregate) => ({ count: aggregate.count() })),
+		db.orm.public.PlayerMatchBehavior.where({ status: 'unavailable' }).aggregate((aggregate) => ({ count: aggregate.count() })),
+		db.orm.public.RiotAccount.where({ behaviorBackfillComplete: false }).aggregate((aggregate) => ({ count: aggregate.count() }))
 	]);
-	return `${available} analyzed · ${pending} pending · ${retry} retrying · ${unavailable} unavailable · ${queuedAccounts} linked-account backfills pending`;
+	return `${available.count} analyzed · ${pending.count} pending · ${retry.count} retrying · ${unavailable.count} unavailable · ${queuedAccounts.count} linked-account backfills pending`;
 }

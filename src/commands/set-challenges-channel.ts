@@ -52,14 +52,13 @@ export class SetChallengesChannelCommand extends Command {
 				if (missing.length > 0) return interaction.editReply(noticeMessage('error', `En ${target} necesito permiso para ${missing.join(' y ')}.`));
 			}
 
-			const existing = await this.container.prisma.challengeConfig.findUnique({ where: { guildId: guild.id } });
+			const existing = await this.container.prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).first();
 			const rankingChannelId = rankingChannel?.id ?? null;
 			const channelChanged = existing?.channelId !== channel.id;
 			const rankingChanged = (existing?.rankingChannelId ?? existing?.channelId) !== (rankingChannelId ?? channel.id);
 
 			// Si cambia un canal, los mensajes viejos quedan donde estaban y se publican mensajes nuevos.
-			await this.container.prisma.challengeConfig.upsert({
-				where: { guildId: guild.id },
+			await this.container.prisma.orm.public.ChallengeConfig.upsert({
 				create: { guildId: guild.id, enabled: true, channelId: channel.id, rankingChannelId },
 				update: {
 					enabled: true,

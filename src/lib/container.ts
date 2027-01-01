@@ -1,7 +1,7 @@
-import type { PrismaClient } from '../generated/prisma/client.js';
+import type { prisma } from './prisma.js';
 
 declare module '@sapphire/pieces' {
 	interface Container {
-		prisma: PrismaClient;
+		prisma: typeof prisma;
 	}
 }

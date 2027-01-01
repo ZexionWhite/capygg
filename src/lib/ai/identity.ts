@@ -19,14 +19,16 @@ export function isValidFact(key: string, value: string): key is FactKey {
 }
 
 export async function setFact(discordId: string, key: FactKey, value: string): Promise<void> {
-	await container.prisma.userFact.upsert({ where: { discordId_key: { discordId, key } }, create: { discordId, key, value }, update: { value } });
+	await container.prisma.orm.public.UserFact.upsert({ create: { discordId, key, value }, update: { value } });
 }
 
 export async function getFacts(discordIds: readonly string[]): Promise<Map<string, Record<string, string>>> {
 	const facts = new Map<string, Record<string, string>>();
 	if (discordIds.length === 0) return facts;
 
-	const rows: Array<{ discordId: string; key: string; value: string }> = await container.prisma.userFact.findMany({ where: { discordId: { in: [...discordIds] } } });
+	const rows = await container.prisma.orm.public.UserFact.where((fact) => fact.discordId.in([...discordIds]))
+		.select('discordId', 'key', 'value')
+		.all();
 	for (const row of rows) facts.set(row.discordId, { ...(facts.get(row.discordId) ?? {}), [row.key]: row.value });
 	return facts;
 }
@@ -61,22 +63,31 @@ export async function addAlias(guildId: string, discordId: string, raw: string, 
 	if (!display) return { ok: false, reason: 'invalid' };
 
 	const { prisma } = container;
-	if (source === 'learned' && (await prisma.userAlias.count({ where: { guildId, discordId, source: 'learned' } })) >= MAX_LEARNED_ALIASES) return { ok: false, reason: 'limit' };
+	if (
+		source === 'learned' &&
+		(await prisma.orm.public.UserAlias.where({ guildId, discordId, source: 'learned' }).aggregate((aggregate) => ({ count: aggregate.count() })))
+			.count >= MAX_LEARNED_ALIASES
+	)
+		return { ok: false, reason: 'limit' };
 
 	const alias = normalizeText(display);
-	await prisma.userAlias.upsert({ where: { guildId_discordId_alias: { guildId, discordId, alias } }, create: { guildId, discordId, alias, display, source }, update: { display } });
+	await prisma.orm.public.UserAlias.upsert({ create: { guildId, discordId, alias, display, source }, update: { display } });
 	aliasCache.delete(guildId);
 	return { ok: true, alias: display };
 }
 
 export async function removeAlias(guildId: string, discordId: string, raw: string): Promise<boolean> {
-	const removed = await container.prisma.userAlias.deleteMany({ where: { guildId, discordId, alias: normalizeText(raw) } });
+	const removed = await container.prisma.orm.public.UserAlias.where({ guildId, discordId, alias: normalizeText(raw) }).deleteAndCount();
 	aliasCache.delete(guildId);
-	return removed.count > 0;
+	return removed > 0;
 }
 
 export async function listAliases(guildId: string, discordId?: string): Promise<Array<{ discordId: string; display: string; source: string }>> {
-	return container.prisma.userAlias.findMany({ where: { guildId, ...(discordId ? { discordId } : {}) }, orderBy: { id: 'asc' }, select: { discordId: true, display: true, source: true } });
+	return container.prisma.orm.public.UserAlias.where({ guildId })
+		.with((aliases) => discordId && aliases.where({ discordId }))
+		.orderBy((alias) => alias.id.asc())
+		.select('discordId', 'display', 'source')
+		.all();
 }
 
 const aliasCache = new Map<string, { at: number; byAlias: Map<string, Set<string>> }>();
@@ -85,7 +96,7 @@ async function aliasIndex(guildId: string): Promise<Map<string, Set<string>>> {
 	const cached = aliasCache.get(guildId);
 	if (cached && Date.now() - cached.at < 60_000) return cached.byAlias;
 
-	const rows: Array<{ alias: string; discordId: string }> = await container.prisma.userAlias.findMany({ where: { guildId }, select: { alias: true, discordId: true } });
+	const rows = await container.prisma.orm.public.UserAlias.where({ guildId }).select('alias', 'discordId').all();
 	const byAlias = new Map<string, Set<string>>();
 	for (const row of rows) byAlias.set(row.alias, (byAlias.get(row.alias) ?? new Set()).add(row.discordId));
 	aliasCache.set(guildId, { at: Date.now(), byAlias });
@@ -196,10 +207,10 @@ export async function detectReferences(guild: Guild, text: string, skip: Readonl
 export async function forgetPerson(discordId: string): Promise<void> {
 	const { prisma } = container;
 	await Promise.all([
-		prisma.userFact.deleteMany({ where: { discordId } }),
-		prisma.userMoment.deleteMany({ where: { discordId } }),
-		prisma.userRelation.deleteMany({ where: { discordId } }),
-		prisma.userAlias.deleteMany({ where: { discordId, source: 'learned' } })
+		prisma.orm.public.UserFact.where({ discordId }).deleteAll(),
+		prisma.orm.public.UserMoment.where({ discordId }).deleteAll(),
+		prisma.orm.public.UserRelation.where({ discordId }).deleteAll(),
+		prisma.orm.public.UserAlias.where({ discordId, source: 'learned' }).deleteAll()
 	]);
 	aliasCache.clear();
 }

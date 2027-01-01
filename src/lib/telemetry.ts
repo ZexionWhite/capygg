@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { logApiBatch } from './logging/index.js';
+import { logStore } from './logging/store.js';
+import { publishRemoteLog } from './logging/remote.js';
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 export type ApiProvider = 'riot' | 'discord' | 'ddragon' | 'communitydragon';
@@ -160,7 +162,7 @@ class Telemetry extends EventEmitter {
 export const telemetry = new Telemetry();
 
 /** Wraps Sapphire's logger so the TUI can display the exact same application logs. */
-export function instrumentLogger(logger: object, silent = false): void {
+export function instrumentLogger(logger: object, silent = false, options: { publishRemote?: boolean } = {}): void {
 	const threshold = (process.env.LOG_LEVEL?.trim() || (process.env.NODE_ENV === 'production' ? 'info' : 'debug')).toLowerCase();
 	const weights: Record<LogLevel, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4, fatal: 5 };
 	const minimum = threshold === 'none' ? Number.POSITIVE_INFINITY : weights[threshold as LogLevel] ?? weights.info;
@@ -177,7 +179,12 @@ export function instrumentLogger(logger: object, silent = false): void {
 			}).join(' ');
 			if (weights[level] >= minimum) {
 				const scopeMatch = message.match(/^\[([^\]]+)\]\s*/);
-				telemetry.addLog(level, scopeMatch?.[1] ?? 'app', scopeMatch ? message.slice(scopeMatch[0].length) : message);
+				const scope = scopeMatch?.[1] ?? 'app';
+				const text = scopeMatch ? message.slice(scopeMatch[0].length) : message;
+				telemetry.addLog(level, scope, text);
+				const event = { type: 'APP_LOG' as const, timestamp: Date.now(), level, scope, message: text.slice(0, 2_000) };
+				logStore.push(event);
+				if (options.publishRemote && scope !== 'redis') publishRemoteLog(event);
 			}
 			if (silent) return undefined;
 			return (original as (...values: unknown[]) => unknown).apply(logger, args);

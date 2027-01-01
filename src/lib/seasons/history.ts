@@ -23,7 +23,10 @@ export async function recordRankHistory(puuid: string, observed: RankObservation
 	const { prisma } = container;
 	const next = observed ?? { tier: UNRANKED, division: '', lp: 0, wins: 0, losses: 0 };
 
-	const last = await prisma.rankHistory.findFirst({ where: { puuid, queue }, orderBy: { capturedAt: 'desc' } });
+	const last = await prisma.orm.public.RankHistory
+		.where({ puuid, queue })
+		.orderBy((row) => row.capturedAt.desc())
+		.first();
 	if (
 		last &&
 		last.tier === next.tier &&
@@ -36,6 +39,6 @@ export async function recordRankHistory(puuid: string, observed: RankObservation
 	}
 
 	const [season, patch] = await Promise.all([getCurrentSeason(), latestPatch()]);
-	await prisma.rankHistory.create({ data: { puuid, queue, season, patch: patch ?? '', ...next } });
+	await prisma.orm.public.RankHistory.create({ puuid, queue, season, patch: patch ?? '', ...next });
 	return true;
 }

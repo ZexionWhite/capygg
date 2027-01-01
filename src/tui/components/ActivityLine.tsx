@@ -6,8 +6,9 @@ import { WORKING_MESSAGES } from '../messages.js';
 import { getCronPresentation } from '../cron-presentation.js';
 import { C } from '../theme.js';
 import type { CompletionMessage } from '../types.js';
+import { short } from '../format.js';
 
-export function ActivityLine({ crons, completion }: { crons: CronJobSnapshot[]; completion: CompletionMessage | null }) {
+export function ActivityLine({ crons, completion, width }: { crons: CronJobSnapshot[]; completion: CompletionMessage | null; width: number }) {
 	const [queue, setQueue] = useState(() => riotRequestQueue.getSnapshot());
 	const [visible, setVisible] = useState(true);
 	const [messageIndex, setMessageIndex] = useState(0);
@@ -89,7 +90,7 @@ export function ActivityLine({ crons, completion }: { crons: CronJobSnapshot[]; 
 			</Text>
 			<Text color={C.muted}>
 				{'  '}
-				{detail}
+				{short(detail, Math.max(16, width - 18))}
 			</Text>
 			{working && (
 				<Text color={C.muted}>

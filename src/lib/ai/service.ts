@@ -230,10 +230,9 @@ function creatorProfile(): Promise<string | null> {
 		const owners = [...(await getOwnerIds())];
 		if (owners.length === 0) return null;
 
-		const accounts: Array<{ discordId: string }> = await container.prisma.riotAccount.findMany({
-			where: { discordId: { in: owners } },
-			select: { discordId: true }
-		});
+		const accounts = await container.prisma.orm.public.RiotAccount.where((account) => account.discordId.in(owners))
+			.select('discordId')
+			.all();
 		const id = accounts[0]?.discordId;
 		return id ? summarizeMember(id, 'Zexion') : null;
 	})().catch(() => null);

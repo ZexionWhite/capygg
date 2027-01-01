@@ -24,7 +24,8 @@ export function Header({
 	version,
 	quoteWidth,
 	busy,
-	completion
+	completion,
+	compact
 }: {
 	botName: string;
 	avatarUrl: string | null;
@@ -37,21 +38,26 @@ export function Header({
 	quoteWidth: number;
 	busy: boolean;
 	completion: CompletionMessage | null;
+	compact: boolean;
 }) {
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={C.border} paddingX={1} height={10} flexShrink={0} justifyContent="space-between">
+		<Box flexDirection="column" borderStyle="round" borderColor={C.border} paddingX={1} height={compact ? 6 : 10} flexShrink={0} justifyContent="space-between">
 			<Box flexDirection="row" justifyContent="space-between" alignItems="center" flexGrow={1}>
-				<Box flexDirection="column">
-					{ascii.map((line) => (
-						<Text key={line} color={C.cyan} bold>
-							{line}
-						</Text>
-					))}
-				</Box>
+				{compact ? (
+					<Text color={C.cyan} bold>CAPYGG</Text>
+				) : (
+					<Box flexDirection="column">
+						{ascii.map((line) => (
+							<Text key={line} color={C.cyan} bold>
+								{line}
+							</Text>
+						))}
+					</Box>
+				)}
 
 				<Box flexDirection="row" alignItems="center">
-					<CapybaraBubble busy={busy} completion={completion} />
-					<PixelAvatar url={avatarUrl} size={12} layoutKey={avatarLayoutKey} />
+					<CapybaraBubble busy={busy} completion={completion} compact={compact} />
+					<PixelAvatar url={avatarUrl} size={compact ? 8 : 12} layoutKey={avatarLayoutKey} />
 
 					<Box flexDirection="column" marginLeft={1}>
 						<Text color={C.text} bold>
@@ -65,11 +71,7 @@ export function Header({
 				</Box>
 			</Box>
 
-			<Box flexDirection="row">
-				<Text color={C.muted} italic>
-					{short(quote, quoteWidth)}
-				</Text>
-			</Box>
+			{!compact && <Box flexDirection="row"><Text color={C.muted} italic>{short(quote, quoteWidth)}</Text></Box>}
 		</Box>
 	);
 }

@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
-import type { LogEvent } from './events.js';
+import { eventLogLevel, type AppLogLevel, type LogEvent } from './events.js';
 
-const MAX_EVENTS = 5000;
-const TRIM_THRESHOLD = 4500;
+const MAX_EVENTS = 10_000;
+const TRIM_THRESHOLD = 10_000;
 
 /**
  * Centralized log store — single source of truth for all structured events.
@@ -54,6 +54,7 @@ export class LogStore extends EventEmitter {
   /** Query events with filters. Returns newest first. */
   query(filters: {
     types?: LogEvent['type'][];
+    level?: AppLogLevel;
     guildId?: string;
     userId?: string;
     since?: number;
@@ -88,8 +89,9 @@ export class LogStore extends EventEmitter {
       if (!event) continue;
       if (event.timestamp < since) continue;
       if (event.timestamp > until) continue;
-      if (filters.guildId && 'guildId' in event && event.guildId !== filters.guildId) continue;
-      if (filters.userId && 'userId' in event && event.userId !== filters.userId) continue;
+      if (filters.level && eventLogLevel(event) !== filters.level) continue;
+      if (filters.guildId && (!('guildId' in event) || event.guildId !== filters.guildId)) continue;
+      if (filters.userId && (!('userId' in event) || event.userId !== filters.userId)) continue;
       results.push(event);
     }
 
@@ -114,6 +116,7 @@ export class LogStore extends EventEmitter {
 
     const byType: Record<LogEvent['type'], number> = {
       COMMAND: 0,
+      APP_LOG: 0,
       ROLE_CHANGE: 0,
       ELO_SYNC: 0,
       API_BATCH: 0,
@@ -159,7 +162,7 @@ export class LogStore extends EventEmitter {
 
   /** Export events as JSONL (newest first). */
   exportJsonl(filters: Parameters<typeof this.query>[0] = {}): string {
-    const events = this.query({ ...filters, limit: filters.limit ?? 2000 });
+    const events = this.query({ ...filters, limit: filters.limit ?? MAX_EVENTS });
     return events.map((e) => JSON.stringify(e)).join('\n');
   }
 

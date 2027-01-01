@@ -26,7 +26,7 @@ export class VerifyReportSubmitHandler extends InteractionHandler {
 			const member = await guild.members.fetch(interaction.user.id).catch(() => null);
 			if (!member) return interaction.editReply(noticeMessage('error', 'Solo los miembros del servidor pueden enviar reportes.'));
 
-			const guildConfig = await this.container.prisma.guild.findUnique({ where: { id: guild.id } });
+			const guildConfig = await this.container.prisma.orm.public.Guild.where({ id: guild.id }).first();
 			if (!guildConfig?.reportChannelId) {
 				return interaction.editReply(noticeMessage('warning', 'Todavía no hay un canal para recibir reportes. Avisale a un administrador para que lo configure con `/set-verify-channel`.'));
 			}
@@ -47,14 +47,12 @@ export class VerifyReportSubmitHandler extends InteractionHandler {
 			const reference = interaction.fields.getTextInputValue(FORM_FIELD_IDS.reference).trim() || null;
 			if (!category || !description) return interaction.editReply(noticeMessage('error', 'Contanos un poco qué pasó para que podamos ayudarte.'));
 
-			const report = await this.container.prisma.errorReport.create({
-				data: {
-					guildId: guild.id,
-					discordId: interaction.user.id,
-					category,
-					description,
-					reference
-				}
+			const report = await this.container.prisma.orm.public.ErrorReport.create({
+				guildId: guild.id,
+				discordId: interaction.user.id,
+				category,
+				description,
+				reference
 			});
 
 			await channel.send({

@@ -19,13 +19,12 @@ export async function getCurrentSeason(): Promise<number> {
 	if (cached && Date.now() - cached.at < CACHE_MS) return cached.current;
 
 	const { prisma } = container;
-	let state = await prisma.seasonState.findUnique({ where: { id: STATE_ID } });
+	let state = await prisma.orm.public.SeasonState.where({ id: STATE_ID }).first();
 
 	if (!state) {
 		const patch = await latestPatch();
 		const current = (patch ? seasonOfPatch(patch) : null) ?? fallbackSeason();
-		state = await prisma.seasonState.upsert({
-			where: { id: STATE_ID },
+		state = await prisma.orm.public.SeasonState.upsert({
 			create: { id: STATE_ID, current, patch: patch ?? '' },
 			update: {}
 		});
@@ -40,6 +39,8 @@ export async function advanceSeason(season: number, patch: string): Promise<void
 	const current = await getCurrentSeason();
 	if (season <= current) return;
 
-	await container.prisma.seasonState.update({ where: { id: STATE_ID }, data: { current: season, patch, changedAt: new Date() } });
+	await container.prisma.orm.public.SeasonState
+		.where({ id: STATE_ID })
+		.updateFirst({ current: season, patch, changedAt: new Date() });
 	cached = { at: Date.now(), current: season };
 }

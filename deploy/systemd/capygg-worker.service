@@ -1,0 +1,14 @@
+[Unit]
+Description=CapyGG Riot data worker
+
+[Service]
+Type=simple
+WorkingDirectory=%h/capygg/current
+ExecStart=/bin/bash -lc 'cd "%h/capygg/current" && exec npm run start:worker'
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

@@ -29,7 +29,7 @@ async function checkDiscord(): Promise<CheckResult> {
 async function checkDatabase(): Promise<CheckResult> {
 	const startedAt = Date.now();
 	try {
-		await container.prisma.$queryRaw`SELECT 1`;
+		await container.prisma.execute(container.prisma.raw.sql`SELECT 1`.affectedCount().build());
 		return { ok: true, latencyMs: Date.now() - startedAt };
 	} catch (error) {
 		return { ok: false, error: String(error), latencyMs: Date.now() - startedAt };

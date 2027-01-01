@@ -16,8 +16,9 @@ type PixelAvatarProps = {
 
 export const PixelAvatar = memo(function PixelAvatar({ url, size = 12 }: PixelAvatarProps) {
 	const height = Math.ceil(size / 2);
+	const isKitty = process.env.TERM_PROGRAM === 'kitty' || process.env.TERM?.includes('kitty') === true;
 
-	if (!url) {
+	if (!url || isKitty) {
 		return (
 			<Box width={size} height={height} borderStyle="round" borderColor="gray" alignItems="center" justifyContent="center">
 				<Text color="gray">BOT</Text>

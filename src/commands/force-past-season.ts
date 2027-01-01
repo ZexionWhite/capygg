@@ -63,7 +63,7 @@ export class ForcePastSeasonCommand extends Command {
 			const division = interaction.options.getString('division');
 			const { prisma } = this.container;
 
-			const account = await prisma.riotAccount.findUnique({ where: { discordId: user.id } });
+			const account = await prisma.orm.public.RiotAccount.where({ discordId: user.id }).first();
 			if (!account) return interaction.editReply(noticeMessage('info', 'Ese miembro no tiene ninguna cuenta vinculada.'));
 
 			const current = await getCurrentSeason();
@@ -74,9 +74,9 @@ export class ForcePastSeasonCommand extends Command {
 			const key = { puuid: account.puuid, season, queue: QUEUES.SOLO };
 
 			if (tier === CLEAR) {
-				const removed = await prisma.seasonFinal.deleteMany({ where: key });
+				const removed = await prisma.orm.public.SeasonFinal.where(key).deleteAndCount();
 				await this.applyRoles(account.puuid, season, current);
-				return interaction.editReply(noticeMessage('success', removed.count > 0 ? `Borré la S${season} de ${user}.` : `${user} no tenía nada cargado en la S${season}.`, 'Season borrada'));
+				return interaction.editReply(noticeMessage('success', removed > 0 ? `Borré la S${season} de ${user}.` : `${user} no tenía nada cargado en la S${season}.`, 'Season borrada'));
 			}
 
 			if (tier !== UNRANKED && !isApexTier(tier) && !division) {
@@ -85,7 +85,7 @@ export class ForcePastSeasonCommand extends Command {
 
 			const stored = tier === UNRANKED ? '' : isApexTier(tier) ? 'I' : (division ?? '');
 			const data = { tier, division: stored, lp: 0, source: 'manual', finalizedAt: new Date() };
-			await prisma.seasonFinal.upsert({ where: { puuid_season_queue: key }, create: { ...key, ...data }, update: data });
+			await prisma.orm.public.SeasonFinal.upsert({ create: { ...key, ...data }, update: data });
 			await this.applyRoles(account.puuid, season, current);
 
 			const label = tier === UNRANKED ? 'sin rango (no se muestra en el perfil)' : `**${fullRankLabel({ tier, division: stored })}**`;

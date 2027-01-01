@@ -7,12 +7,18 @@ import { QUEUES } from '../constants.js';
  */
 export async function summarizeMember(discordId: string, name: string): Promise<string> {
 	const { prisma } = container;
-	const account = await prisma.riotAccount.findUnique({ where: { discordId } });
+	const account = await prisma.orm.public.RiotAccount.where({ discordId }).first();
 	if (!account) return `${name} no tiene una cuenta de LoL vinculada: no hay datos.`;
 
 	const [solo, recent] = await Promise.all([
-		prisma.rankSnapshot.findFirst({ where: { puuid: account.puuid, queue: QUEUES.SOLO }, orderBy: { createdAt: 'desc' } }),
-		prisma.matchParticipant.findMany({ where: { puuid: account.puuid }, orderBy: { match: { gameStartTimestamp: 'desc' } }, take: 30, select: { win: true, championName: true } })
+		prisma.orm.public.RankSnapshot.where({ puuid: account.puuid, queue: QUEUES.SOLO })
+			.orderBy((snapshot) => snapshot.createdAt.desc())
+			.first(),
+		prisma.orm.public.MatchParticipant.where({ puuid: account.puuid })
+			.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+			.limit(30)
+			.select('win', 'championName')
+			.all()
 	]);
 
 	const lines = [`${name}: ${account.gameName}#${account.tagLine} (${account.region}) · nivel ${account.summonerLevel ?? 'sin dato'}.`];
@@ -24,9 +30,9 @@ export async function summarizeMember(discordId: string, name: string): Promise<
 	);
 
 	if (recent.length > 0) {
-		const wins = recent.filter((row: { win: boolean }) => row.win).length;
+		const wins = recent.filter((row) => row.win).length;
 		const byChampion = new Map<string, { games: number; wins: number }>();
-		for (const row of recent as Array<{ championName: string; win: boolean }>) {
+		for (const row of recent) {
 			const stats = byChampion.get(row.championName) ?? { games: 0, wins: 0 };
 			stats.games++;
 			if (row.win) stats.wins++;

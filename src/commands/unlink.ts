@@ -19,7 +19,7 @@ export class UnlinkCommand extends Command {
 		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
 		try {
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (!account) return interaction.editReply(noticeMessage('info', 'No tenés ninguna cuenta vinculada. Cuando quieras, hacelo desde el panel de verificación.'));
 
 			// La cuenta es una sola para todos los servidores, así que los roles se sacan en todos donde coincidimos.

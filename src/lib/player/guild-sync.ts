@@ -1,12 +1,15 @@
 import { container } from '@sapphire/framework';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
 import type { Guild, GuildMember } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Models } from '../../prisma/contract.js';
 import { syncQueuePreferenceRoles } from '../roles.js';
 import { refreshPlayerAutomation, type AutomationResult } from './automation.js';
 
+type RiotAccount = Scalars<Models.public_RiotAccount>;
+
 /** `true` si la persona ya tiene en este servidor el rol de la región de su cuenta (la señal de que ya está al día acá). */
 export async function hasRegionRole(guild: Guild, member: GuildMember, region: string): Promise<boolean> {
-	const stored = await container.prisma.guildRole.findUnique({ where: { guildId_key: { guildId: guild.id, key: region } } });
+	const stored = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id, key: region }).first();
 	return Boolean(stored && member.roles.cache.has(stored.roleId));
 }
 
@@ -21,7 +24,7 @@ export interface GuildSyncResult extends AutomationResult {
  */
 export async function applyAccountToGuild(guild: Guild, member: GuildMember, account: RiotAccount): Promise<GuildSyncResult> {
 	// La automatización solo recorre servidores registrados en la base.
-	await container.prisma.guild.upsert({ where: { id: guild.id }, create: { id: guild.id }, update: {} });
+	await container.prisma.orm.public.Guild.where({ id: guild.id }).upsert({ create: { id: guild.id }, update: {} });
 
 	const result = await refreshPlayerAutomation(account.puuid, { guildId: guild.id, priority: 'normal' });
 	await syncQueuePreferenceRoles(guild, member.id).catch((error) => container.logger.warn(`${guild.id}: no pude sincronizar los roles de cola.`, error));

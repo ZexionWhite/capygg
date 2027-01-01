@@ -12,23 +12,28 @@ const marked = new Set<string>();
 let loaded: Promise<void> | null = null;
 
 function load(): Promise<void> {
-	loaded ??= container.prisma.aiPrivateChannel
-		.findMany({ select: { guildId: true, channelId: true } })
-		.then((rows: Array<{ guildId: string; channelId: string }>) => {
+	const existing = loaded;
+	if (existing) return existing;
+
+	const loading = container.prisma.orm.public.AiPrivateChannel.select('guildId', 'channelId')
+		.all()
+		.toArray()
+		.then((rows) => {
 			for (const row of rows) marked.add(key(row.guildId, row.channelId));
 		})
 		.catch((error: unknown) => {
 			loaded = null;
 			container.logger.warn('No pude leer los canales privados.', error);
 		});
-	return loaded;
+	loaded = loading;
+	return loading;
 }
 
 export async function setPrivateChannel(guildId: string, channelId: string, createdBy: string, value: boolean): Promise<void> {
 	if (value) {
-		await container.prisma.aiPrivateChannel.upsert({ where: { guildId_channelId: { guildId, channelId } }, create: { guildId, channelId, createdBy }, update: {} });
+		await container.prisma.orm.public.AiPrivateChannel.upsert({ create: { guildId, channelId, createdBy }, update: {} });
 	} else {
-		await container.prisma.aiPrivateChannel.deleteMany({ where: { guildId, channelId } });
+		await container.prisma.orm.public.AiPrivateChannel.where({ guildId, channelId }).deleteAll();
 	}
 
 	await load();

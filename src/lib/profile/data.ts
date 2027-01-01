@@ -1,5 +1,6 @@
 import { container } from '@sapphire/framework';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { QUEUES } from '../constants.js';
 import { createLogger } from '../logger.js';
 import { syncRiotId, getSummonerRefreshingPuuid } from '../riot/account-sync.js';
@@ -32,6 +33,7 @@ import {
 } from './stats.js';
 
 const log = createLogger('profile');
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const TFT_QUEUE = 'RANKED_TFT';
 const RANK_QUEUES = [QUEUES.SOLO, QUEUES.FLEX, TFT_QUEUE];
@@ -60,24 +62,27 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 	const [rankRows] = await Promise.all([ensureFreshRanks(puuid, region), syncRecentMatches(account, region)]);
 
 	const [recent, srRows, masteries, awards, otpOverride, preference] = await Promise.all([
-		prisma.matchParticipant.findMany({
-			where: { puuid },
-			include: { match: true },
-			orderBy: { match: { gameStartTimestamp: 'desc' } },
-			take: 30
-		}),
-		prisma.matchParticipant.findMany({
-			where: { puuid, match: { queueId: { in: SR_QUEUE_IDS } } },
-			orderBy: { match: { gameStartTimestamp: 'desc' } },
-			take: 100,
-			select: { championId: true, championName: true, win: true, teamPosition: true, individualPosition: true }
-		}),
-		prisma.championMastery.findMany({ where: { puuid }, select: { championId: true, championLevel: true, championPoints: true } }),
+		prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.include('match')
+			.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+			.limit(30)
+			.all(),
+		prisma.orm.public.MatchParticipant
+			.where({ puuid })
+			.where((participant) => participant.match.some((match) => match.queueId.in(SR_QUEUE_IDS)))
+			.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+			.limit(100)
+			.select('championId', 'championName', 'win', 'teamPosition', 'individualPosition')
+			.all(),
+		prisma.orm.public.ChampionMastery.where({ puuid }).select('championId', 'championLevel', 'championPoints').all(),
 		guildId
-			? prisma.distinctionAward.findMany({ where: { guildId, discordId: account.discordId, revokedAt: null }, orderBy: { awardedAt: 'asc' } })
+			? prisma.orm.public.DistinctionAward.where({ guildId, discordId: account.discordId, revokedAt: null })
+					.orderBy((award) => award.awardedAt.asc())
+					.all()
 			: Promise.resolve([]),
-		guildId ? prisma.otpOverride.findFirst({ where: { guildId, puuid } }) : Promise.resolve(null),
-		guildId ? prisma.playerGuildPreference.findUnique({ where: { guildId_discordId: { guildId, discordId: account.discordId } } }) : Promise.resolve(null)
+		guildId ? prisma.orm.public.OtpOverride.where({ guildId, puuid }).first() : Promise.resolve(null),
+		guildId ? prisma.orm.public.PlayerGuildPreference.where({ guildId, discordId: account.discordId }).first() : Promise.resolve(null)
 	]);
 
 	// Ranks
@@ -87,7 +92,9 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 
 	// Partidas recientes (las del historial llevan a los 10 jugadores)
 	const shown = recent.slice(0, MATCH_ROWS);
-	const participantRows = shown.length ? await prisma.matchParticipant.findMany({ where: { matchId: { in: shown.map((entry) => entry.matchId) } } }) : [];
+	const participantRows = shown.length
+		? await prisma.orm.public.MatchParticipant.where((participant) => participant.matchId.in(shown.map((entry) => entry.matchId))).all()
+		: [];
 	const participantsByMatch = new Map<string, MatchPlayer[]>();
 	for (const row of participantRows) participantsByMatch.set(row.matchId, [...(participantsByMatch.get(row.matchId) ?? []), row]);
 
@@ -176,7 +183,11 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
  */
 async function ensureFreshRanks(puuid: string, region: Region) {
 	const { prisma } = container;
-	const existing = await prisma.rankSnapshot.findMany({ where: { puuid }, orderBy: { createdAt: 'desc' }, distinct: ['queue'] });
+	const existing = await prisma.orm.public.RankSnapshot
+		.where({ puuid })
+		.orderBy((snapshot) => snapshot.createdAt.desc())
+		.distinct('queue')
+		.all();
 
 	const now = Date.now();
 	const fresh = RANK_QUEUES.every((queue) => {
@@ -217,12 +228,19 @@ async function ensureFreshRanks(puuid: string, region: Region) {
 
 	if (!rows.length) return existing;
 
-	await prisma.$transaction([
-		prisma.rankSnapshot.deleteMany({ where: { puuid, queue: { in: rows.map((row) => row.queue) } } }),
-		prisma.rankSnapshot.createMany({ data: rows })
-	]);
+	await prisma.transaction(async (tx) => {
+		await tx.orm.public.RankSnapshot
+			.where({ puuid })
+			.where((snapshot) => snapshot.queue.in(rows.map((row) => row.queue)))
+			.deleteAll();
+		for (const row of rows) await tx.orm.public.RankSnapshot.create(row);
+	});
 
-	return prisma.rankSnapshot.findMany({ where: { puuid }, orderBy: { createdAt: 'desc' }, distinct: ['queue'] });
+	return prisma.orm.public.RankSnapshot
+		.where({ puuid })
+		.orderBy((snapshot) => snapshot.createdAt.desc())
+		.distinct('queue')
+		.all();
 }
 
 const SUMMONER_TTL_MS = 10 * 60 * 1_000;
@@ -239,10 +257,12 @@ export async function syncSummoner(account: RiotAccount, region: Region): Promis
 		const { account: current, summoner } = await getSummonerRefreshingPuuid(account, region);
 		if (current.profileIconId === summoner.profileIconId && current.summonerLevel === summoner.summonerLevel) return current;
 
-		return await container.prisma.riotAccount.update({
-			where: { puuid: current.puuid },
-			data: { profileIconId: summoner.profileIconId, summonerLevel: summoner.summonerLevel }
+		const updated = await container.prisma.orm.public.RiotAccount.where({ puuid: current.puuid }).updateFirst({
+			profileIconId: summoner.profileIconId,
+			summonerLevel: summoner.summonerLevel
 		});
+		if (!updated) throw new Error('Riot account disappeared during profile refresh.');
+		return updated;
 	} catch (error) {
 		log.warn(`No pude actualizar el ícono y el nivel de ${account.gameName}#${account.tagLine}: ${String(error)}`);
 		lastSummonerSync.set(account.puuid, Date.now() - SUMMONER_TTL_MS + SUMMONER_RETRY_MS);
@@ -274,12 +294,14 @@ async function syncRecentMatches(account: RiotAccount, region: Region): Promise<
 async function loadPastSeasons(puuid: string): Promise<ProfilePastSeason[]> {
 	try {
 		const current = await getCurrentSeason();
-		const finals = await container.prisma.seasonFinal.findMany({
-			where: { puuid, queue: QUEUES.SOLO, season: { lt: current }, tier: { not: SEASON_UNRANKED } },
-			orderBy: { season: 'desc' },
-			take: MAX_PAST_SEASONS,
-			select: { season: true, tier: true, division: true }
-		});
+		const finals = await container.prisma.orm.public.SeasonFinal
+			.where({ puuid, queue: QUEUES.SOLO })
+			.where((final) => final.season.lt(current))
+			.where((final) => final.tier.neq(SEASON_UNRANKED))
+			.orderBy((final) => final.season.desc())
+			.limit(MAX_PAST_SEASONS)
+			.select('season', 'tier', 'division')
+			.all();
 		return finals.reverse();
 	} catch (error) {
 		// Un fallo acá (por ejemplo, la migración todavía sin aplicar) no debe romper el perfil.

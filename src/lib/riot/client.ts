@@ -285,14 +285,19 @@ export class RiotClient {
 					const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 					try {
-						const result = await riotFetch(url, {
+						const response = await riotFetch(url, {
 							signal: controller.signal
 						});
 
 						const duration = Date.now() - startedAt;
 
-						riotRateLimiter.observeResponse(rateLimitRegion, endpoint, result, startedAt);
+						await riotRateLimiter.observeResponse(rateLimitRegion, endpoint, response, startedAt);
 
+						const body = await response.arrayBuffer();
+						const result = new Response(
+							response.status === 204 || response.status === 205 || response.status === 304 ? null : body,
+							{ status: response.status, statusText: response.statusText, headers: response.headers }
+						);
 						logger.debug(`GET ${endpoint} -> HTTP ${result.status} (${duration}ms).`);
 
 						return result;

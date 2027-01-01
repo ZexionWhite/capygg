@@ -69,7 +69,7 @@ export class SetVerifyChannelCommand extends Command {
 		}
 
 		try {
-			const existingGuild = await this.container.prisma.guild.findUnique({ where: { id: guild.id } });
+			const existingGuild = await this.container.prisma.orm.public.Guild.where({ id: guild.id }).first();
 			const oldMessage = existingGuild
 				? await this.fetchPreviousMessage(guild, existingGuild.verifyChannelId, existingGuild.verifyMessageId)
 				: null;
@@ -90,8 +90,7 @@ export class SetVerifyChannelCommand extends Command {
 				message = await verifyChannel.send(panel);
 			}
 
-			await this.container.prisma.guild.upsert({
-				where: { id: guild.id },
+			await this.container.prisma.orm.public.Guild.upsert({
 				create: {
 					id: guild.id,
 					verifyChannelId: verifyChannel.id,

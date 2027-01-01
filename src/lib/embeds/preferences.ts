@@ -20,7 +20,7 @@ export interface PreferencesView {
 export async function loadPreferencesView(userId: string, guildId: string | null): Promise<PreferencesView> {
 	const [notifications, queues] = await Promise.all([
 		getNotificationPreference(userId),
-		guildId ? container.prisma.playerGuildPreference.findUnique({ where: { guildId_discordId: { guildId, discordId: userId } } }) : Promise.resolve(null)
+		guildId ? container.prisma.orm.public.PlayerGuildPreference.where({ guildId, discordId: userId }).first() : Promise.resolve(null)
 	]);
 
 	return {

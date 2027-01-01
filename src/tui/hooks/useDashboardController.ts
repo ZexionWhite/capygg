@@ -7,6 +7,7 @@ import { getCronPresentation } from '../cron-presentation.js';
 import { fetchGuildMemberStats, type AccountRow, type GuildRow } from '../data.js';
 import { NAV, type Page } from '../navigation.js';
 import type { LogFilter } from '../../lib/logging/events.js';
+import { eventDetails, eventSummary } from '../../lib/logging/events.js';
 import { logStore } from '../../lib/logging/store.js';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,7 +23,6 @@ interface DashboardControllerInput {
 	setCrons: React.Dispatch<React.SetStateAction<CronJobSnapshot[]>>;
 	refresh: (includeLists?: boolean) => Promise<void>;
 	setNotice: (message: string) => void;
-	maxListRows: number;
 }
 
 /**
@@ -37,8 +37,7 @@ export function useDashboardController({
 	setGuilds,
 	setCrons,
 	refresh,
-	setNotice,
-	maxListRows
+	setNotice
 }: DashboardControllerInput) {
 	const { exit } = useApp();
 	const [page, setPage] = useState<Page>('overview');
@@ -80,14 +79,20 @@ export function useDashboardController({
 
 		const since = timeFilters[logTimeFilter];
 
-		return logStore.query({
+		const query = logStore.query({
 			types: logTypeFilter === 'all' ? undefined : [logTypeFilter],
+			level: logFilter === 'all' ? undefined : logFilter,
 			guildId: logGuildFilter === 'all' ? undefined : logGuildFilter,
 			userId: logUserFilter === 'all' ? undefined : logUserFilter,
 			since,
 			limit: 2000,
 		});
-	}, [logs, logTypeFilter, logGuildFilter, logUserFilter, logTimeFilter]);
+		const normalizedSearch = filterText.trim().toLowerCase();
+		if (!normalizedSearch) return query;
+		return query.filter((event) =>
+			`${eventSummary(event)} ${eventDetails(event).join(' ')}`.toLowerCase().includes(normalizedSearch)
+		);
+	}, [logs, logFilter, logTypeFilter, logGuildFilter, logUserFilter, logTimeFilter, filterText]);
 
 	const visibleAccounts = useMemo(
 		() =>
@@ -305,26 +310,24 @@ export function useDashboardController({
 			}
 
 			if (key.upArrow) {
-				setSelectedIndex((value) =>
-					page === 'logs' ? Math.min(Math.max(0, filteredLogs.length - maxListRows), value + 1) : Math.max(0, value - 1)
-				);
+				setSelectedIndex((value) => Math.max(0, value - 1));
 				return;
 			}
 
 			if (key.downArrow) {
-				setSelectedIndex((value) => (page === 'logs' ? Math.max(0, value - 1) : Math.min(Math.max(0, activeListLength - 1), value + 1)));
+				setSelectedIndex((value) => Math.min(Math.max(0, activeListLength - 1), value + 1));
 				return;
 			}
 
 			if (key.pageUp) {
 				setSelectedIndex((value) =>
-					page === 'logs' ? Math.min(Math.max(0, filteredLogs.length - maxListRows), value + 10) : Math.max(0, value - 10)
+					Math.max(0, value - 10)
 				);
 				return;
 			}
 
 			if (key.pageDown) {
-				setSelectedIndex((value) => (page === 'logs' ? Math.max(0, value - 10) : Math.min(Math.max(0, activeListLength - 1), value + 10)));
+				setSelectedIndex((value) => Math.min(Math.max(0, activeListLength - 1), value + 10));
 				return;
 			}
 
@@ -344,21 +347,25 @@ export function useDashboardController({
 				return;
 			}
 
-			if (input === 'c' && page === 'logs') {
+			if (input.toLowerCase() === 'c' && page === 'logs') {
 				setLogFilter('all');
+				setLogTypeFilter('all');
+				setLogGuildFilter('all');
+				setLogUserFilter('all');
+				setLogTimeFilter('all');
 				setFilterText('');
 				return;
 			}
 
 			if (input === 'f' && page === 'logs') {
-				const filters: LogFilter[] = ['all', 'info', 'warn', 'error', 'debug'];
+				const filters: LogFilter[] = ['all', 'trace', 'debug', 'info', 'warn', 'error', 'fatal'];
 
 				setLogFilter((value) => filters[(filters.indexOf(value) + 1) % filters.length]!);
 				return;
 			}
 
 			if (input === 't' && page === 'logs') {
-				const types: (LogEvent['type'] | 'all')[] = ['all', 'COMMAND', 'ROLE_CHANGE', 'ELO_SYNC', 'API_BATCH', 'CRON_TICK', 'VERIFICATION', 'LFG_ACTION', 'ERROR'];
+				const types: (LogEvent['type'] | 'all')[] = ['all', 'APP_LOG', 'COMMAND', 'ROLE_CHANGE', 'ELO_SYNC', 'API_BATCH', 'CRON_TICK', 'VERIFICATION', 'LFG_ACTION', 'ERROR'];
 				setLogTypeFilter((value) => types[(types.indexOf(value) + 1) % types.length]!);
 				return;
 			}
@@ -390,19 +397,21 @@ export function useDashboardController({
 				return;
 			}
 
-			if ((input === 'x' || input === 'X') && page === 'logs') {
-				// Copy last 200 logs to temp file
-				const json = logStore.exportJson(200);
-				const path = join(tmpdir(), 'capygg-logs.json');
-				await writeFile(path, json).then(() => setNotice(`Saved last 200 logs to ${path}`)).catch(() => setNotice('Failed to write file'));
+			if (input.toLowerCase() === 'e' && key.shift && page === 'logs') {
+				const jsonl = filteredLogs.map((event) => JSON.stringify(event)).join('\n');
+				const path = join(tmpdir(), 'capygg-logs.jsonl');
+				await writeFile(path, jsonl)
+					.then(() => setNotice(`Exported ${filteredLogs.length} filtered logs to ${path}`))
+					.catch((error: unknown) => setNotice(`Failed to export logs: ${error instanceof Error ? error.message : String(error)}`));
 				return;
 			}
 
-			if ((input === 'X' || input === 'e') && page === 'logs' && key.shift) {
-				// Export all filtered logs as JSONL
-				const jsonl = logStore.exportJsonl({ types: logTypeFilter === 'all' ? undefined : [logTypeFilter], guildId: logGuildFilter === 'all' ? undefined : logGuildFilter, userId: logUserFilter === 'all' ? undefined : logUserFilter });
-				const path = join(tmpdir(), 'capygg-logs.jsonl');
-				await writeFile(path, jsonl).then(() => setNotice(`Exported ${jsonl.split('\n').length} logs to ${path}`)).catch(() => setNotice('Failed to write file'));
+			if (input.toLowerCase() === 'x' && page === 'logs') {
+				const json = JSON.stringify(filteredLogs.slice(0, 200), null, 2);
+				const path = join(tmpdir(), 'capygg-logs.json');
+				await writeFile(path, json)
+					.then(() => setNotice(`Saved ${Math.min(filteredLogs.length, 200)} filtered logs to ${path}`))
+					.catch((error: unknown) => setNotice(`Failed to save logs: ${error instanceof Error ? error.message : String(error)}`));
 				return;
 			}
 

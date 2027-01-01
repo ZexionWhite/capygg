@@ -1,6 +1,8 @@
-import { container } from '@sapphire/framework';
+import { and, or } from '@prisma/orm-postgres/orm-client';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
+import { db } from '../../prisma/db.js';
 import { createLogger } from '../logger.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
 import { isRegion } from '../types/index.js';
 import type { Region } from '../types/index.js';
 import type { RiotChampionMastery, RiotMatchParticipant } from '../types/riot.js';
@@ -18,6 +20,7 @@ import {
 } from './behavior-storage.js';
 
 const logger = createLogger('riot.data-sync');
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 /**
  * Un poco menos que el intervalo de cada cron (6 h y 10 min). `masterySyncedAt` / `matchesSyncedAt` se guardan al terminar
  * cada cuenta, unos segundos después del tick: con un TTL igual al intervalo el tick siguiente siempre la veía "fresca" y
@@ -57,9 +60,7 @@ export interface SyncSummary {
 
 /** Refreshes all champion mastery entries for every linked account. */
 export async function syncChampionMasteries(): Promise<string> {
-	const accounts = await container.prisma.riotAccount.findMany({
-		orderBy: { linkedAt: 'asc' }
-	});
+	const accounts = await db.orm.public.RiotAccount.orderBy((account) => account.linkedAt.asc()).all();
 	const summary: SyncSummary = { accounts: accounts.length, updated: 0, errors: 0 };
 
 	for (const account of accounts) {
@@ -119,10 +120,8 @@ export async function syncAccountMastery(account: RiotAccount, priority: RiotReq
 
 	await persistMasteries(current.puuid, masteries);
 
-	await container.prisma.riotAccount.update({
-		where: { puuid: current.puuid },
-		data: { masterySyncedAt: new Date() }
-	});
+	const updated = await db.orm.public.RiotAccount.where({ puuid: current.puuid }).updateFirst({ masterySyncedAt: new Date() });
+	if (!updated) throw new Error(`Riot account ${current.puuid} was not found while saving champion mastery sync time.`);
 }
 
 export interface MatchSyncResult {
@@ -132,9 +131,7 @@ export interface MatchSyncResult {
 
 /** Stores up to 20 recent matches on first sync, then keeps the latest 10-match window fresh. */
 export async function syncMatchHistory(): Promise<string> {
-	const accounts = await container.prisma.riotAccount.findMany({
-		orderBy: { linkedAt: 'asc' }
-	});
+	const accounts = await db.orm.public.RiotAccount.orderBy((account) => account.linkedAt.asc()).all();
 	const summary: SyncSummary = { accounts: accounts.length, updated: 0, errors: 0 };
 
 	for (const account of accounts) {
@@ -182,16 +179,12 @@ type MatchOutcome = 'stored' | 'completed' | 'present' | 'missing';
  * - `missing`: Riot lists the id but the match no longer exists (404). It is skipped, not an error.
  */
 async function ingestMatch(account: RiotAccount, region: Region, matchId: string, priority: RiotRequestPriority): Promise<MatchOutcome> {
-	const existing = await container.prisma.matchRecord.findUnique({
-		where: { matchId },
-		select: {
-			queueId: true,
-			gameMode: true,
-			rawMatchStatus: true,
-			rawMatchJson: true,
-			participants: { where: { puuid: account.puuid }, select: { summoner1Id: true, placement: true, perksJson: true } }
-		}
-	});
+	const existing = await db.orm.public.MatchRecord
+		.select('queueId', 'gameMode', 'rawMatchStatus', 'rawMatchJson')
+		.include('participants', (participants) =>
+			participants.where({ puuid: account.puuid }).select('summoner1Id', 'placement', 'perksJson')
+		)
+		.first({ matchId });
 
 	// Las partidas de Arena guardadas sin puesto se vuelven a pedir una vez (por ejecución del bot) para completarlo:
 	// los desafíos de Arena dependen de ese dato y las partidas viejas nunca se actualizaban.
@@ -311,10 +304,8 @@ async function runAccountMatchSync(
 		}
 
 		if (Object.keys(updateData).length > 0) {
-			await container.prisma.riotAccount.update({
-				where: { puuid: account.puuid },
-				data: updateData
-			});
+			const updated = await db.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst(updateData);
+			if (!updated) throw new Error(`Riot account ${account.puuid} was not found while saving match sync progress.`);
 		}
 	} catch (error) {
 		matchErrors++;
@@ -415,23 +406,20 @@ export async function backfillAccountMatches(
 	const done = ids.length < pageSize || nextOffset >= MATCH_BACKFILL_TARGET;
 	const updated = done
 		? await markBackfillFinished(account, nextOffset)
-		: await container.prisma.riotAccount.update({
-				where: { puuid: account.puuid },
-				data: { matchHistoryBackfillOffset: nextOffset }
-			});
+		: await db.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst({ matchHistoryBackfillOffset: nextOffset });
+	if (!updated) throw new Error(`Riot account ${account.puuid} was not found while advancing its match backfill.`);
 
 	return { account: updated, stored, detailsFetched, errors, requests, done, skipped: false };
 }
 
-function markBackfillFinished(account: RiotAccount, offset: number): Promise<RiotAccount> {
-	return container.prisma.riotAccount.update({
-		where: { puuid: account.puuid },
-		data: {
-			matchHistoryBackfillOffset: offset,
-			matchHistoryBackfillComplete: true,
-			matchHistoryBackfilledAt: account.matchHistoryBackfilledAt ?? new Date()
-		}
+async function markBackfillFinished(account: RiotAccount, offset: number): Promise<RiotAccount> {
+	const updated = await db.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst({
+		matchHistoryBackfillOffset: offset,
+		matchHistoryBackfillComplete: true,
+		matchHistoryBackfilledAt: account.matchHistoryBackfilledAt ?? new Date()
 	});
+	if (!updated) throw new Error(`Riot account ${account.puuid} was not found while completing its match backfill.`);
+	return updated;
 }
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -444,10 +432,10 @@ export async function syncMatchBackfill(options: { msPerRequest?: number; budget
 	const msPerRequest = options.msPerRequest ?? BACKFILL_MS_PER_REQUEST;
 	const deadline = Date.now() + (options.budgetMs ?? BACKFILL_RUN_BUDGET_MS);
 
-	const pending = await container.prisma.riotAccount.findMany({
-		where: { matchHistoryBackfillComplete: false },
-		orderBy: [{ matchHistoryBackfillOffset: 'asc' }, { linkedAt: 'asc' }]
-	});
+	const pending = await db.orm.public.RiotAccount
+		.where({ matchHistoryBackfillComplete: false })
+		.orderBy([(account) => account.matchHistoryBackfillOffset.asc(), (account) => account.linkedAt.asc()])
+		.all();
 	const queue = [...pending];
 	let pages = 0;
 	let stored = 0;
@@ -559,22 +547,23 @@ async function backfillOnePendingMatchDetails(): Promise<{
 	status?: 'available' | 'unavailable' | 'retry';
 }> {
 	const now = new Date();
-	const candidates = await container.prisma.matchRecord.findMany({
-		where: {
-			OR: [{ rawMatchStatus: 'pending' }, { rawMatchStatus: 'retry', rawMatchNextAttemptAt: { lte: now } }]
-		},
-		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
-		take: 20,
-		select: { matchId: true, region: true, rawMatchAttempts: true }
-	});
+	const candidates = await db.orm.public.MatchRecord
+		.where((match) =>
+			or(match.rawMatchStatus.eq('pending'), and(match.rawMatchStatus.eq('retry'), match.rawMatchNextAttemptAt.lte(now)))
+		)
+		.orderBy([(match) => match.gameStartTimestamp.asc(), (match) => match.matchId.asc()])
+		.limit(20)
+		.select('matchId', 'region', 'rawMatchAttempts')
+		.all();
 	const match = candidates.find((candidate) => !inFlightMatchDetails.has(candidate.matchId));
 	if (!match) return { processed: false };
 
 	const attempts = match.rawMatchAttempts + 1;
-	await container.prisma.matchRecord.update({
-		where: { matchId: match.matchId },
-		data: { rawMatchAttempts: attempts, rawMatchLastAttemptAt: now }
+	const attemptUpdate = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+		rawMatchAttempts: attempts,
+		rawMatchLastAttemptAt: now
 	});
+	if (!attemptUpdate) throw new Error(`Match ${match.matchId} was not found while recording a payload attempt.`);
 
 	try {
 		if (!isRegion(match.region)) throw new Error(`Invalid stored region "${match.region}".`);
@@ -589,15 +578,17 @@ async function backfillOnePendingMatchDetails(): Promise<{
 					? error.message
 					: String(error);
 		const retryDelay = Math.min(MATCH_DATA_RETRY_MAX_MS, MATCH_DATA_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: {
-				rawMatchStatus: unavailable ? 'unavailable' : 'retry',
-				rawMatchNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
-				rawMatchLastError: detail.slice(0, 500),
-				...(unavailable && { timelineStatus: 'unavailable', timelineNextAttemptAt: null, timelineLastError: detail.slice(0, 500) })
-			}
+		const updated = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			rawMatchStatus: unavailable ? 'unavailable' : 'retry',
+			rawMatchNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
+			rawMatchLastError: detail.slice(0, 500),
+			...(unavailable && {
+				timelineStatus: 'unavailable',
+				timelineNextAttemptAt: null,
+				timelineLastError: detail.slice(0, 500)
+			})
 		});
+		if (!updated) throw new Error(`Match ${match.matchId} was not found while saving its payload status.`);
 		if (!unavailable) logger.warn(`Match payload backfill failed for ${match.matchId}; retry scheduled.`, error);
 		return { processed: true, status: unavailable ? 'unavailable' : 'retry' };
 	}
@@ -605,42 +596,41 @@ async function backfillOnePendingMatchDetails(): Promise<{
 
 async function backfillOnePendingTimeline(): Promise<{ processed: boolean; status?: 'available' | 'unavailable' | 'retry' }> {
 	const now = new Date();
-	const candidates = await container.prisma.matchRecord.findMany({
-		where: {
-			rawMatchStatus: 'available',
-			OR: [{ timelineStatus: 'pending' }, { timelineStatus: 'retry', timelineNextAttemptAt: { lte: now } }]
-		},
-		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
-		take: 20,
-		select: { matchId: true, region: true, timelineAttempts: true, timelineJson: true }
-	});
+	const candidates = await db.orm.public.MatchRecord
+		.where({ rawMatchStatus: 'available' })
+		.where((match) =>
+			or(match.timelineStatus.eq('pending'), and(match.timelineStatus.eq('retry'), match.timelineNextAttemptAt.lte(now)))
+		)
+		.orderBy([(match) => match.gameStartTimestamp.asc(), (match) => match.matchId.asc()])
+		.limit(20)
+		.select('matchId', 'region', 'timelineAttempts', 'timelineJson')
+		.all();
 	const match = candidates.find((candidate) => !inFlightTimelineMatches.has(candidate.matchId));
 	if (!match) return { processed: false };
 
 	inFlightTimelineMatches.add(match.matchId);
 	const attempts = match.timelineAttempts + 1;
 	try {
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: { timelineAttempts: attempts, timelineLastAttemptAt: now }
+		const attemptUpdate = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			timelineAttempts: attempts,
+			timelineLastAttemptAt: now
 		});
+		if (!attemptUpdate) throw new Error(`Match ${match.matchId} was not found while recording a timeline attempt.`);
 
 		if (!isRegion(match.region)) throw new Error(`Invalid stored region "${match.region}".`);
 		const timeline = await riotClient.getMatchTimeline(match.matchId, match.region, 'background');
 		if (timeline.matchId !== match.matchId) throw new Error(`Timeline match ID did not match "${match.matchId}".`);
 
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: {
-				timelineJson: timeline.rawJson,
-				timelineStatus: 'available',
-				timelineNextAttemptAt: null,
-				timelineFetchedAt: new Date(),
-				timelineLastError: null,
-				timelineDataStatus: 'pending',
-				timelineDataNextAttemptAt: null
-			}
+		const updated = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			timelineJson: timeline.rawJson,
+			timelineStatus: 'available',
+			timelineNextAttemptAt: null,
+			timelineFetchedAt: new Date(),
+			timelineLastError: null,
+			timelineDataStatus: 'pending',
+			timelineDataNextAttemptAt: null
 		});
+		if (!updated) throw new Error(`Match ${match.matchId} was not found while saving its timeline.`);
 		return { processed: true, status: 'available' };
 	} catch (error) {
 		const unavailable = (error instanceof RiotApiError && error.kind === 'NOT_FOUND') || !isRegion(match.region);
@@ -651,21 +641,19 @@ async function backfillOnePendingTimeline(): Promise<{ processed: boolean; statu
 					? error.message
 					: String(error);
 		const retryDelay = Math.min(TIMELINE_RETRY_MAX_MS, TIMELINE_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: {
-				timelineStatus: unavailable ? 'unavailable' : 'retry',
-				timelineNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
-				timelineLastError: detail.slice(0, 500),
-				...(unavailable && match.timelineJson === null
-					? {
-							timelineDataStatus: 'unavailable',
-							timelineDataNextAttemptAt: null,
-							timelineDataLastError: detail.slice(0, 500)
-						}
-					: {})
-			}
+		const updated = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			timelineStatus: unavailable ? 'unavailable' : 'retry',
+			timelineNextAttemptAt: unavailable ? null : new Date(Date.now() + retryDelay),
+			timelineLastError: detail.slice(0, 500),
+			...(unavailable && match.timelineJson === null
+				? {
+						timelineDataStatus: 'unavailable',
+						timelineDataNextAttemptAt: null,
+						timelineDataLastError: detail.slice(0, 500)
+					}
+				: {})
 		});
+		if (!updated) throw new Error(`Match ${match.matchId} was not found while saving its timeline status.`);
 		if (!unavailable) logger.warn(`Timeline backfill failed for ${match.matchId}; retry scheduled.`, error);
 		return { processed: true, status: unavailable ? 'unavailable' : 'retry' };
 	} finally {
@@ -675,61 +663,67 @@ async function backfillOnePendingTimeline(): Promise<{ processed: boolean; statu
 
 async function backfillOnePendingTimelineData(): Promise<{ processed: boolean; status?: 'available' | 'unavailable' | 'retry' }> {
 	const now = new Date();
-	const candidates = await container.prisma.matchRecord.findMany({
-		where: {
-			timelineJson: { not: null },
-			OR: [{ timelineDataStatus: 'pending' }, { timelineDataStatus: 'retry', timelineDataNextAttemptAt: { lte: now } }]
-		},
-		orderBy: [{ gameStartTimestamp: 'asc' }, { matchId: 'asc' }],
-		take: 20,
-		select: { matchId: true, timelineJson: true, timelineDataAttempts: true }
-	});
+	const candidates = await db.orm.public.MatchRecord
+		.where((match) => match.timelineJson.isNotNull())
+		.where((match) =>
+			or(
+				match.timelineDataStatus.eq('pending'),
+				and(match.timelineDataStatus.eq('retry'), match.timelineDataNextAttemptAt.lte(now))
+			)
+		)
+		.orderBy([(match) => match.gameStartTimestamp.asc(), (match) => match.matchId.asc()])
+		.limit(20)
+		.select('matchId', 'timelineJson', 'timelineDataAttempts')
+		.all();
 	const match = candidates.find((candidate) => !inFlightTimelineData.has(candidate.matchId));
 	if (!match || match.timelineJson === null) return { processed: false };
 
 	inFlightTimelineData.add(match.matchId);
 	const attempts = match.timelineDataAttempts + 1;
 	try {
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: { timelineDataAttempts: attempts, timelineDataLastAttemptAt: now }
+		const attemptUpdate = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			timelineDataAttempts: attempts,
+			timelineDataLastAttemptAt: now
 		});
+		if (!attemptUpdate) throw new Error(`Match ${match.matchId} was not found while recording a timeline data attempt.`);
 
 		const { positions, events } = extractTimelineRecords(match.matchId, match.timelineJson);
-		await container.prisma.$transaction(async (tx) => {
-			await tx.matchTimelinePosition.deleteMany({ where: { matchId: match.matchId } });
-			await tx.matchTimelineEvent.deleteMany({ where: { matchId: match.matchId } });
+		await db.transaction(async (tx) => {
+			await tx.orm.public.MatchTimelinePosition.where({ matchId: match.matchId }).deleteAll();
+			await tx.orm.public.MatchTimelineEvent.where({ matchId: match.matchId }).deleteAll();
 
 			for (let offset = 0; offset < positions.length; offset += TIMELINE_DB_BATCH_SIZE) {
-				await tx.matchTimelinePosition.createMany({ data: positions.slice(offset, offset + TIMELINE_DB_BATCH_SIZE) });
+				const plan = tx.sql.public.MatchTimelinePosition
+					.insert(positions.slice(offset, offset + TIMELINE_DB_BATCH_SIZE))
+					.build();
+				await tx.execute(plan);
 			}
 			for (let offset = 0; offset < events.length; offset += TIMELINE_DB_BATCH_SIZE) {
-				await tx.matchTimelineEvent.createMany({ data: events.slice(offset, offset + TIMELINE_DB_BATCH_SIZE) });
+				const plan = tx.sql.public.MatchTimelineEvent
+					.insert(events.slice(offset, offset + TIMELINE_DB_BATCH_SIZE))
+					.build();
+				await tx.execute(plan);
 			}
 
-			await tx.matchRecord.update({
-				where: { matchId: match.matchId },
-				data: {
-					timelineDataStatus: 'available',
-					timelineDataNextAttemptAt: null,
-					timelineDataProcessedAt: new Date(),
-					timelineDataLastError: null
-				}
+			const updated = await tx.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+				timelineDataStatus: 'available',
+				timelineDataNextAttemptAt: null,
+				timelineDataProcessedAt: new Date(),
+				timelineDataLastError: null
 			});
+			if (!updated) throw new Error(`Match ${match.matchId} was not found while completing timeline indexing.`);
 		});
 		return { processed: true, status: 'available' };
 	} catch (error) {
 		const invalidData = error instanceof InvalidTimelineStorageError;
 		const detail = error instanceof Error ? error.message : String(error);
 		const retryDelay = Math.min(TIMELINE_DATA_RETRY_MAX_MS, TIMELINE_DATA_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 12));
-		await container.prisma.matchRecord.update({
-			where: { matchId: match.matchId },
-			data: {
-				timelineDataStatus: invalidData ? 'unavailable' : 'retry',
-				timelineDataNextAttemptAt: invalidData ? null : new Date(Date.now() + retryDelay),
-				timelineDataLastError: detail.slice(0, 500)
-			}
+		const updated = await db.orm.public.MatchRecord.where({ matchId: match.matchId }).updateFirst({
+			timelineDataStatus: invalidData ? 'unavailable' : 'retry',
+			timelineDataNextAttemptAt: invalidData ? null : new Date(Date.now() + retryDelay),
+			timelineDataLastError: detail.slice(0, 500)
 		});
+		if (!updated) throw new Error(`Match ${match.matchId} was not found while saving its timeline indexing status.`);
 		logger.warn(
 			`Timeline indexing ${invalidData ? 'unavailable' : 'failed'} for ${match.matchId}${invalidData ? '.' : '; retry scheduled.'}`,
 			error
@@ -745,16 +739,12 @@ async function persistMatch(
 	region: string,
 	participants: RiotMatchParticipant[]
 ): Promise<boolean> {
-	return container.prisma.$transaction(async (tx) => {
-		const existing = await tx.matchRecord.findUnique({
-			where: { matchId: details.matchId },
-			select: { matchId: true }
-		});
+	return db.transaction(async (tx) => {
+		const existing = await tx.orm.public.MatchRecord.select('matchId').first({ matchId: details.matchId });
 
 		const wasCreated = existing === null;
 
-		await tx.matchRecord.upsert({
-			where: { matchId: details.matchId },
+		await tx.orm.public.MatchRecord.where({ matchId: details.matchId }).upsert({
 			create: {
 				matchId: details.matchId,
 				region,
@@ -793,13 +783,7 @@ async function persistMatch(
 		for (const participant of participants) {
 			const data = toParticipantCreateData(participant);
 
-			await tx.matchParticipant.upsert({
-				where: {
-					matchId_puuid: {
-						matchId: details.matchId,
-						puuid: participant.puuid
-					}
-				},
+			await tx.orm.public.MatchParticipant.where({ matchId: details.matchId, puuid: participant.puuid }).upsert({
 				create: {
 					matchId: details.matchId,
 					...data
@@ -826,11 +810,12 @@ async function persistMasteries(puuid: string, masteries: RiotChampionMastery[])
 		chestGranted: mastery.chestGranted ?? null
 	}));
 
-	await container.prisma.$transaction(async (tx) => {
-		await tx.championMastery.deleteMany({ where: { puuid } });
+	await db.transaction(async (tx) => {
+		await tx.orm.public.ChampionMastery.where({ puuid }).deleteAll();
 
 		if (data.length > 0) {
-			await tx.championMastery.createMany({ data });
+			const plan = tx.sql.public.ChampionMastery.insert(data).build();
+			await tx.execute(plan);
 		}
 	});
 }

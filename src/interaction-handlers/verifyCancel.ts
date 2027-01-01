@@ -19,9 +19,10 @@ export class VerifyCancelHandler extends InteractionHandler {
 
 		try {
 			const challengeId = typeof parsedData === 'number' ? parsedData : NaN;
-			const challenge = await this.container.prisma.verificationChallenge.findUnique({ where: { id: challengeId } });
+			const challenge = await this.container.prisma.orm.public.VerificationChallenge.where({ id: challengeId }).first();
 			if (challenge?.discordId === interaction.user.id) {
-				await this.container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+				const deleted = await this.container.prisma.orm.public.VerificationChallenge.where({ id: challenge.id }).deleteFirst();
+				if (!deleted) throw new Error('Verification challenge disappeared before it could be deleted.');
 			}
 			return interaction.editReply(
 				noticeMessage('info', 'Listo, la cancelé. Cuando quieras volver a intentarlo, tocá **Verificar mi cuenta** en el panel.', 'Verificación cancelada')

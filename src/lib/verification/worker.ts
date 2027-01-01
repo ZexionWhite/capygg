@@ -1,6 +1,7 @@
 import { container } from '@sapphire/framework';
 import { AttachmentBuilder, MessageFlags, type Guild, type User } from 'discord.js';
-import type { VerificationChallenge } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { QUEUES, VERIFICATION } from '../constants.js';
 import { renderPlayerCard } from '../cards/player-card.js';
 import { buildVerificationFailedMessage, buildVerificationSuccessCardMessage, buildVerificationSuccessMessage } from '../embeds/verification.js';
@@ -17,6 +18,7 @@ import { syncQueuePreferenceRoles } from '../roles.js';
 import { logVerification } from '../logging/index.js';
 
 const logger = createLogger('verification');
+type VerificationChallenge = Scalars<Models.public_VerificationChallenge>;
 let workerStarted = false;
 
 /** Inicia el revisor de verificaciones pendientes. Es seguro llamarlo más de una vez. */
@@ -34,15 +36,13 @@ export function startVerificationWorker(): void {
 async function runVerificationCycle(): Promise<string> {
 	const now = new Date();
 
-	const expired = await container.prisma.verificationChallenge.deleteMany({
-		where: {
-			startedAt: null,
-			expiresAt: { lt: now }
-		}
-	});
+	const expired = await container.prisma.orm.public.VerificationChallenge
+		.where({ startedAt: null })
+		.where((challenge) => challenge.expiresAt.lt(now))
+		.deleteAndCount();
 
-	if (expired.count > 0) {
-		for (let i = 0; i < expired.count; i++) {
+	if (expired > 0) {
+		for (let i = 0; i < expired; i++) {
 			logVerification({
 				userId: 'unknown',
 				guildId: 'unknown',
@@ -52,13 +52,11 @@ async function runVerificationCycle(): Promise<string> {
 		}
 	}
 
-	const due = await container.prisma.verificationChallenge.findMany({
-		where: {
-			startedAt: { not: null },
-			nextCheckAt: { lte: now }
-		},
-		orderBy: { nextCheckAt: 'asc' }
-	});
+	const due = await container.prisma.orm.public.VerificationChallenge
+		.where((challenge) => challenge.startedAt.isNotNull())
+		.where((challenge) => challenge.nextCheckAt.lte(now))
+		.orderBy((challenge) => challenge.nextCheckAt.asc())
+		.all();
 
 	let processed = 0;
 	let errors = 0;
@@ -73,12 +71,12 @@ async function runVerificationCycle(): Promise<string> {
 		}
 	}
 
-	return `${expired.count} expired · ${due.length} due · ${processed} processed · ${errors} errors`;
+	return `${expired} expired · ${due.length} due · ${processed} processed · ${errors} errors`;
 }
 
 async function processChallenge(challenge: VerificationChallenge): Promise<void> {
 	if (!isRegion(challenge.region)) {
-		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+		await deleteChallenge(challenge.id);
 		await notifyFailure(challenge, 'Hubo un problema con la región de tu verificación. Empezá de nuevo desde el panel.');
 		return;
 	}
@@ -111,14 +109,15 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 	const attempts = challenge.attempts + 1;
 
 	if (attempts < VERIFICATION.maxAttempts) {
-		await container.prisma.verificationChallenge.update({
-			where: { id: challenge.id },
-			data: { attempts, nextCheckAt: new Date(Date.now() + VERIFICATION.checkDelayMs) }
+		const updated = await container.prisma.orm.public.VerificationChallenge.where({ id: challenge.id }).updateFirst({
+			attempts,
+			nextCheckAt: new Date(Date.now() + VERIFICATION.checkDelayMs)
 		});
+		if (!updated) throw new Error(`Verification challenge ${challenge.id} no longer exists.`);
 		return;
 	}
 
-	await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+	await deleteChallenge(challenge.id);
 
 	const reason = lastError
 		? riotErrorMessage(lastError)
@@ -135,23 +134,24 @@ async function processChallenge(challenge: VerificationChallenge): Promise<void>
 	await notifyFailure(challenge, reason);
 }
 
+async function deleteChallenge(id: number): Promise<void> {
+	const deleted = await container.prisma.orm.public.VerificationChallenge.where({ id }).deleteFirst();
+	if (!deleted) throw new Error(`Verification challenge ${id} no longer exists.`);
+}
+
 async function completeVerification(challenge: VerificationChallenge, region: Region, iconId: number, summonerLevel: number): Promise<void> {
-	const linkedAccount = await container.prisma.riotAccount.findUnique({
-		where: { puuid: challenge.puuid }
-	});
+	const linkedAccount = await container.prisma.orm.public.RiotAccount.first({ puuid: challenge.puuid });
 
 	if (linkedAccount && linkedAccount.discordId !== challenge.discordId) {
-		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+		await deleteChallenge(challenge.id);
 		await notifyFailure(challenge, 'Esa cuenta de Riot ya está vinculada a otra persona de Discord. Si es tuya, pedile a un administrador que la desvincule.');
 		return;
 	}
 
-	const existingAccount = await container.prisma.riotAccount.findUnique({
-		where: { discordId: challenge.discordId }
-	});
+	const existingAccount = await container.prisma.orm.public.RiotAccount.where({ discordId: challenge.discordId }).first();
 
 	if (existingAccount) {
-		await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+		await deleteChallenge(challenge.id);
 		await notifyFailure(
 			challenge,
 			`Ya tenés vinculada la cuenta **${existingAccount.gameName}#${existingAccount.tagLine}**. Si querés cambiarla, usá \`/unlink\` y volvé a verificar.`
@@ -173,16 +173,14 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 		logger.error('Error al obtener el rango de Riot.', error);
 	}
 
-	await container.prisma.riotAccount.create({
-		data: {
-			puuid: challenge.puuid,
-			discordId: challenge.discordId,
-			gameName: challenge.gameName,
-			tagLine: challenge.tagLine,
-			region,
-			profileIconId: iconId,
-			summonerLevel
-		}
+	await container.prisma.orm.public.RiotAccount.create({
+		puuid: challenge.puuid,
+		discordId: challenge.discordId,
+		gameName: challenge.gameName,
+		tagLine: challenge.tagLine,
+		region,
+		profileIconId: iconId,
+		summonerLevel
 	});
 
 	logVerification({
@@ -193,7 +191,7 @@ async function completeVerification(challenge: VerificationChallenge, region: Re
 		puuid: challenge.puuid
 	});
 
-	await container.prisma.verificationChallenge.delete({ where: { id: challenge.id } });
+	await deleteChallenge(challenge.id);
 
 	const guild = await fetchGuild(challenge.guildId);
 
@@ -253,7 +251,7 @@ const CARD_TIMEOUT_MS = 25_000;
 /** Dibuja la tarjeta de jugador para el DM de verificación. Devuelve `null` si tarda demasiado o falla. */
 async function renderVerificationCard(challenge: VerificationChallenge, region: Region, guild: Guild | null): Promise<Buffer | null> {
 	try {
-		const account = await container.prisma.riotAccount.findUnique({ where: { puuid: challenge.puuid } });
+		const account = await container.prisma.orm.public.RiotAccount.first({ puuid: challenge.puuid });
 		if (!account) return null;
 
 		const user = await container.client.users.fetch(challenge.discordId);
@@ -289,9 +287,7 @@ async function sendToUser(challenge: VerificationChallenge, message: Parameters<
 	}
 
 	try {
-		const guildConfig = await container.prisma.guild.findUnique({
-			where: { id: challenge.guildId }
-		});
+		const guildConfig = await container.prisma.orm.public.Guild.first({ id: challenge.guildId });
 
 		const guild = await fetchGuild(challenge.guildId);
 
@@ -325,14 +321,7 @@ async function fetchGuild(guildId: string): Promise<Guild | null> {
 
 async function assignStoredRole(guild: Guild, discordId: string, key: string): Promise<boolean> {
 	try {
-		const storedRole = await container.prisma.guildRole.findUnique({
-			where: {
-				guildId_key: {
-					guildId: guild.id,
-					key
-				}
-			}
-		});
+		const storedRole = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id, key }).first();
 
 		if (!storedRole) return false;
 

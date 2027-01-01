@@ -511,10 +511,11 @@ export async function runTool(name: string, rawArguments: string, context: ToolC
 				const found = mention?.ok ? [mention.member] : await findMembers(context.guild, query);
 				if (found.length === 0)
 					return `No pude resolver a alguien con el nombre "${asText(args.nombre, 60)}". Eso no confirma que no esté en el servidor; pedí una mención o el nombre exacto.`;
-				const withAccount: Array<{ discordId: string }> = await container.prisma.riotAccount.findMany({
-					where: { discordId: { in: found.map((person) => person.id) } },
-					select: { discordId: true }
-				});
+				const withAccount = await container.prisma.orm.public.RiotAccount.where((account) =>
+					account.discordId.in(found.map((person) => person.id))
+				)
+					.select('discordId')
+					.all();
 				const linked = new Set(withAccount.map((account) => account.discordId));
 				return `${found.length === 1 ? 'Es' : 'Puede ser'}: ${found.map((person) => `${person.name}${linked.has(person.id) ? ' (tiene cuenta de LoL vinculada)' : ''}`).join(' · ')}${found.length > 1 ? '. Preguntale a quién se refiere.' : '.'}`;
 			}

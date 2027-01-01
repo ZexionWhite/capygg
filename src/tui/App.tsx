@@ -25,17 +25,18 @@ import { QueuePage } from './pages/QueuePage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { C } from './theme.js';
 import { BOT_VERSION } from './version.js';
+import { short } from './format.js';
 
 /** Composición del panel: los datos viven en `hooks/`, cada sección en `pages/` y las piezas compartidas en `components/`. */
 export default function App() {
 	const [notice, setNotice] = useState('');
 	const terminalSize = useTerminalSize();
-	const { maxListRows, maxCronRows, sidebarWidth, accountColumnWidths } = getLayout(terminalSize);
+	const { compact, dense, showSidebar, maxListRows, maxCronRows, sidebarWidth, contentWidth, statWidth, thirdStatWidth, maxOverviewLogRows, accountColumnWidths } = getLayout(terminalSize);
 
-	const { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, metrics, refresh } =
+	const { botReady, botError, logs, legacyLogs, overview, accounts, guilds, setGuilds, crons, setCrons, database, infrastructure, metrics, refresh } =
 		useDashboardData(setNotice);
 	const completion = useCronCompletion(crons);
-	const ui = useDashboardController({ logs, accounts, guilds, crons, setGuilds, setCrons, refresh, setNotice, maxListRows });
+	const ui = useDashboardController({ logs, accounts, guilds, crons, setGuilds, setCrons, refresh, setNotice });
 
 	const client = getBotClient();
 	const botName = client?.user?.tag ?? client?.user?.username ?? 'CapyGG';
@@ -60,7 +61,7 @@ export default function App() {
 	const renderPage = () => {
 		switch (ui.page) {
 			case 'overview':
-				return <OverviewPage data={overview} logs={legacyLogs} maxLogRows={Math.max(2, Math.min(12, terminalSize.rows - 22))} />;
+				return <OverviewPage data={overview} logs={legacyLogs} maxLogRows={maxOverviewLogRows} contentWidth={contentWidth} statWidth={statWidth} compact={compact} />;
 			case 'logs':
 				return (
 					<LogsPage
@@ -72,6 +73,7 @@ export default function App() {
 						filteredLogs={ui.filteredLogs}
 						filterText={ui.filterText}
 						maxListRows={maxListRows}
+						contentWidth={contentWidth}
 						selectedIndex={ui.selectedIndex}
 						expandedLogIndex={ui.expandedLogIndex}
 					/>
@@ -84,6 +86,7 @@ export default function App() {
 						accountColumnWidths={accountColumnWidths}
 						selectedIndex={ui.selectedIndex}
 						maxListRows={maxListRows}
+						contentWidth={contentWidth}
 						accountDetail={ui.accountDetail}
 						accountAction={ui.accountAction}
 					/>
@@ -95,22 +98,23 @@ export default function App() {
 						accountColumnWidths={accountColumnWidths}
 						selectedIndex={ui.selectedIndex}
 						maxListRows={maxListRows}
+						contentWidth={contentWidth}
 						accountDetail={ui.accountDetail}
 						accountAction={ui.accountAction}
 					/>
 				);
 			case 'guilds':
-				return <GuildsPage visibleGuilds={ui.visibleGuilds} selectedIndex={ui.selectedIndex} maxListRows={maxListRows} />;
+				return <GuildsPage visibleGuilds={ui.visibleGuilds} selectedIndex={ui.selectedIndex} maxListRows={maxListRows} contentWidth={contentWidth} />;
 			case 'queue':
-				return <QueuePage />;
+				return <QueuePage compact={dense} contentWidth={contentWidth} statWidth={statWidth} thirdStatWidth={thirdStatWidth} />;
 			case 'crons':
-				return <CronsPage visibleCrons={ui.visibleCrons} selectedIndex={ui.selectedIndex} maxCronRows={maxCronRows} />;
+				return <CronsPage visibleCrons={ui.visibleCrons} selectedIndex={ui.selectedIndex} maxCronRows={maxCronRows} compact={dense} contentWidth={contentWidth} />;
 			case 'metrics':
-				return <MetricsPage metrics={metrics} />;
+				return <MetricsPage metrics={metrics} compact={dense} contentWidth={contentWidth} statWidth={statWidth} />;
 			case 'database':
-				return <DatabasePage database={database} />;
+				return <DatabasePage database={database} infrastructure={infrastructure} contentWidth={contentWidth} />;
 			case 'settings':
-				return <SettingsPage />;
+				return <SettingsPage contentWidth={contentWidth} />;
 		}
 	};
 
@@ -124,12 +128,13 @@ export default function App() {
 				botReady={botReady}
 				quote={startupQuote}
 				version={BOT_VERSION}
-				quoteWidth={Math.max(24, terminalSize.columns - 12)}
+				quoteWidth={Math.max(24, contentWidth - 12)}
 				busy={isWorking}
 				completion={completion}
+				compact={compact}
 			/>
 
-			<ActivityLine crons={crons} completion={completion} />
+			<ActivityLine crons={crons} completion={completion} width={contentWidth} />
 
 			<Box flexDirection="row" flexGrow={1} flexShrink={1} minHeight={0} marginTop={1}>
 				<Box flexGrow={1} flexShrink={1} minHeight={0} flexDirection="column">
@@ -143,22 +148,22 @@ export default function App() {
 					)}
 				</Box>
 
-				<Sidebar crons={crons} page={ui.page} sidebarWidth={sidebarWidth} />
+				{showSidebar && <Sidebar crons={crons} page={ui.page} sidebarWidth={sidebarWidth} />}
 			</Box>
 
 			{notice.length > 0 && (
 				<Box marginTop={1}>
-					<Text color={C.yellow}>{notice}</Text>
+					<Text color={C.yellow}>{short(notice, contentWidth - 2)}</Text>
 				</Box>
 			)}
 
-			{ui.searchMode && <SearchBar search={ui.search} />}
+			{ui.searchMode && <SearchBar search={ui.search} width={contentWidth} />}
 
-			{ui.paletteOpen && <CommandPalette paletteQuery={ui.paletteQuery} paletteItems={ui.paletteItems} paletteIndex={ui.paletteIndex} />}
+			{ui.paletteOpen && <CommandPalette paletteQuery={ui.paletteQuery} paletteItems={ui.paletteItems} paletteIndex={ui.paletteIndex} width={contentWidth} />}
 
-			{ui.confirm && <ConfirmPrompt confirm={ui.confirm} cronName={ui.visibleCrons[ui.selectedIndex]?.name} accountAction={ui.accountAction ?? undefined} accountName={ui.accountDetail?.gameName + '#' + ui.accountDetail?.tagLine} />}
+			{ui.confirm && <ConfirmPrompt confirm={ui.confirm} cronName={ui.visibleCrons[ui.selectedIndex]?.name} accountAction={ui.accountAction ?? undefined} accountName={ui.accountDetail?.gameName + '#' + ui.accountDetail?.tagLine} width={contentWidth} />}
 
-			<StatusBar botReady={botReady} botError={botError} metrics={metrics} />
+			<StatusBar botReady={botReady} botError={botError} metrics={metrics} compact={compact} />
 		</Box>
 	);
 }

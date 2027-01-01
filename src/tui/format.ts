@@ -22,8 +22,15 @@ export function levelColor(level: LogLevel): string {
 }
 
 export function short(value: string, max: number): string {
-	if (value.length <= max) return value;
-	return `${value.slice(0, Math.max(0, max - 1))}…`;
+	if (max <= 0) return '';
+	if (stringWidth(value) <= max) return value;
+	if (max === 1) return '…';
+	let result = '';
+	for (const { segment } of graphemeSegmenter.segment(value)) {
+		if (stringWidth(result + segment + '…') > max) break;
+		result += segment;
+	}
+	return `${result}…`;
 }
 
 const graphemeSegmenter = new Intl.Segmenter('en', {

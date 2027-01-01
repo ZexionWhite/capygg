@@ -1,4 +1,5 @@
 import { container } from '@sapphire/framework';
+import { and, optionalFilters, or } from '@prisma/orm-postgres/orm-client';
 import { QUEUES } from '../constants.js';
 import { dataDragonVersionForGame } from '../ddragon.js';
 import { analyzeMatchTimeline } from '../riot/timeline-analysis.js';
@@ -119,37 +120,26 @@ const pct = (wins: number, games: number) => `${games > 0 ? Math.round((wins / g
 
 async function participantRows(puuid: string, filter: QueueFilter, take: number, includeTimeline = false): Promise<Row[]> {
 	const queues = QUEUE_IDS[filter];
-	const rows = await container.prisma.matchParticipant.findMany({
-		where: { puuid, ...(queues ? { match: { queueId: { in: queues } } } : {}) },
-		orderBy: { match: { gameStartTimestamp: 'desc' } },
-		take,
-		include: {
-			match: {
-				select: {
-					queueId: true,
-					queueLabel: true,
-					gameStartTimestamp: true,
-					gameDuration: true,
-					gameVersion: true,
-					...(includeTimeline ? { mapId: true } : {}),
-					...(includeTimeline
-						? {
-								rawMatchStatus: true,
-								timelineJson: true,
-								timelineStatus: true,
-								timelineFetchedAt: true,
-								timelineDataStatus: true
-							}
-						: {})
-				}
-			}
-		}
-	});
-	return rows as Row[];
+	const matches = container.prisma.orm.public.MatchRecord.where((match) => match.participants.some({ puuid }))
+		.with((matches) => queues && matches.where((match) => match.queueId.in(queues)))
+		.orderBy((match) => match.gameStartTimestamp.desc())
+		.limit(take);
+	if (includeTimeline) {
+		const rows = await matches
+			.select('queueId', 'queueLabel', 'gameStartTimestamp', 'gameDuration', 'gameVersion', 'mapId', 'rawMatchStatus', 'timelineJson', 'timelineStatus', 'timelineFetchedAt', 'timelineDataStatus')
+			.include('participants', (participants) => participants.where({ puuid }))
+			.all();
+		return rows.flatMap(({ participants, ...match }) => participants.map((participant) => ({ ...participant, match })));
+	}
+	const rows = await matches
+		.select('queueId', 'queueLabel', 'gameStartTimestamp', 'gameDuration', 'gameVersion')
+		.include('participants', (participants) => participants.where({ puuid }))
+		.all();
+	return rows.flatMap(({ participants, ...match }) => participants.map((participant) => ({ ...participant, match })));
 }
 
 async function puuidOf(discordId: string): Promise<string | null> {
-	const account = await container.prisma.riotAccount.findUnique({ where: { discordId } });
+	const account = await container.prisma.orm.public.RiotAccount.where({ discordId }).first();
 	return account?.puuid ?? null;
 }
 
@@ -187,33 +177,32 @@ async function storedBehaviorProfile(puuid: string, name: string, profileKeys: s
 	for (const profileKey of profileKeys) {
 		const parts = profileKey.split(':');
 		const queueId = Number(parts[1]);
-		const scopeWhere =
-			profileKey === 'all'
-				? {}
-				: profileKey.startsWith('queue:') && Number.isSafeInteger(queueId)
-					? { queueId }
-					: profileKey.startsWith('role:') && Number.isSafeInteger(queueId)
-						? { queueId, role: parts[2] }
-						: profileKey.startsWith('champion:') && Number.isSafeInteger(queueId)
-							? { queueId, championId: Number(parts[2]) }
-							: profileKey.startsWith('role_champion:') && Number.isSafeInteger(queueId)
-								? { queueId, role: parts[2], championId: Number(parts[3]) }
-								: null;
-		if (scopeWhere === null) {
+		const isAll = profileKey === 'all';
+		const hasQueue = !isAll && Number.isSafeInteger(queueId);
+		const hasRole = profileKey.startsWith('role:') || profileKey.startsWith('role_champion:');
+		const hasChampion = profileKey.startsWith('champion:') || profileKey.startsWith('role_champion:');
+		const hasValidPrefix =
+			profileKey.startsWith('queue:') || profileKey.startsWith('role:') || profileKey.startsWith('champion:') || profileKey.startsWith('role_champion:');
+		if (!isAll && (!hasValidPrefix || !hasQueue || (hasRole && !parts[2]) || (hasChampion && !Number.isSafeInteger(Number(parts[hasRole ? 3 : 2]))))) {
 			container.logger.warn(`Invalid internal behavior profile key "${profileKey}".`);
 			continue;
 		}
-		const rows = await container.prisma.playerMatchBehavior.findMany({
-			where: {
-				puuid,
-				status: 'available',
-				algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
-				...scopeWhere
-			},
-			orderBy: [{ gameStartTimestamp: 'desc' }, { matchId: 'desc' }],
-			take: 50,
-			select: { matchId: true, gameStartTimestamp: true, championId: true, championName: true, metricsJson: true }
-		});
+		const rows = await container.prisma.orm.public.PlayerMatchBehavior.where({
+			puuid,
+			status: 'available',
+			algorithmVersion: BEHAVIOR_ANALYSIS_VERSION
+		})
+			.with(
+				optionalFilters({
+					queueId: hasQueue ? queueId : undefined,
+					role: hasRole ? parts[2] : undefined,
+					championId: hasChampion ? Number(parts[hasRole ? 3 : 2]) : undefined
+				})
+			)
+			.orderBy([(behavior) => behavior.gameStartTimestamp.desc(), (behavior) => behavior.matchId.desc()])
+			.limit(50)
+			.select('matchId', 'gameStartTimestamp', 'championId', 'championName', 'metricsJson')
+			.all();
 		const samples: BehaviorSample[] = [];
 		for (const row of rows) {
 			if (row.metricsJson === null) {
@@ -267,10 +256,9 @@ async function storedBehaviorProfile(puuid: string, name: string, profileKeys: s
 }
 
 async function storedMatchBehavior(puuid: string, matchId: string): Promise<string> {
-	const behavior = await container.prisma.playerMatchBehavior.findUnique({
-		where: { matchId_puuid: { matchId, puuid } },
-		select: { status: true, algorithmVersion: true, metricsJson: true, patternsJson: true }
-	});
+	const behavior = await container.prisma.orm.public.PlayerMatchBehavior.where({ matchId, puuid })
+		.select('status', 'algorithmVersion', 'metricsJson', 'patternsJson')
+		.first();
 	if (!behavior || behavior.status !== 'available' || behavior.algorithmVersion !== BEHAVIOR_ANALYSIS_VERSION) {
 		return 'El análisis conductual de esta partida todavía no está calculado.';
 	}
@@ -305,15 +293,17 @@ export async function playerBehaviorProfile(
 	const role = normalizeBehaviorRole(scope.role ?? null);
 	let championId: number | null = null;
 	if (scope.championName) {
-		const champion = await container.prisma.matchParticipant.findFirst({
-			where: {
-				puuid,
-				championName: scope.championName,
-				...(queues ? { match: { queueId: { in: queues } } } : {})
-			},
-			orderBy: { match: { gameStartTimestamp: 'desc' } },
-			select: { championId: true }
-		});
+		const championName = scope.championName;
+		const match = await container.prisma.orm.public.MatchRecord
+			.where((match) => match.participants.some({ puuid, championName }))
+			.with((matches) => queues && matches.where((match) => match.queueId.in(queues)))
+			.orderBy((match) => match.gameStartTimestamp.desc())
+			.select('matchId')
+			.include('participants', (participants) =>
+				participants.where({ puuid, championName }).select('championId').limit(1)
+			)
+			.first();
+		const champion = match?.participants[0];
 		if (!champion)
 			return `${HEADER}\n${name}: no encuentro partidas guardadas con ${scope.championName}${filter === 'todas' ? '' : ` en ${filter}`}.`;
 		championId = champion.championId;
@@ -333,18 +323,16 @@ export async function playerBehaviorProfile(
 						: `queue:${queueId}`
 		);
 	} else {
-		const behaviorRows = await container.prisma.playerMatchBehavior.findMany({
-			where: {
-				puuid,
-				status: 'available',
-				algorithmVersion: BEHAVIOR_ANALYSIS_VERSION,
-				...(role ? { role } : {}),
-				...(championId !== null ? { championId } : {})
-			},
-			orderBy: [{ gameStartTimestamp: 'desc' }, { matchId: 'desc' }],
-			take: 200,
-			select: { queueId: true }
-		});
+		const behaviorRows = await container.prisma.orm.public.PlayerMatchBehavior.where({
+			puuid,
+			status: 'available',
+			algorithmVersion: BEHAVIOR_ANALYSIS_VERSION
+		})
+			.with(optionalFilters({ role: role ?? undefined, championId: championId ?? undefined }))
+			.orderBy([(behavior) => behavior.gameStartTimestamp.desc(), (behavior) => behavior.matchId.desc()])
+			.limit(200)
+			.select('queueId')
+			.all();
 		profileKeys = [
 			...new Set(
 				behaviorRows.map(({ queueId }) =>
@@ -511,11 +499,20 @@ export async function eloEvolution(discordId: string, name: string): Promise<str
 	const puuid = await puuidOf(discordId);
 	if (!puuid) return NO_ACCOUNT(name);
 
-	const { prisma } = container;
 	const queues = [QUEUES.SOLO, QUEUES.FLEX] as const;
 	const [histories, finals] = await Promise.all([
-		Promise.all(queues.map((queue) => prisma.rankHistory.findMany({ where: { puuid, queue }, orderBy: { capturedAt: 'desc' }, take: 15 }))),
-		prisma.seasonFinal.findMany({ where: { puuid, queue: QUEUES.SOLO }, orderBy: { season: 'desc' }, take: 6 })
+		Promise.all(
+			queues.map((queue) =>
+				container.prisma.orm.public.RankHistory.where({ puuid, queue })
+					.orderBy((history) => history.capturedAt.desc())
+					.limit(15)
+					.all()
+			)
+		),
+		container.prisma.orm.public.SeasonFinal.where({ puuid, queue: QUEUES.SOLO })
+			.orderBy((final) => final.season.desc())
+			.limit(6)
+			.all()
 	]);
 
 	if (histories.every((history) => history.length === 0) && finals.length === 0)
@@ -569,24 +566,23 @@ export async function matchDetail(discordId: string, name: string, filter: Queue
 		await Promise.all([row.item0, row.item1, row.item2, row.item3, row.item4, row.item5].map((id) => (id ? itemName(id, patchVersion) : null)))
 	).filter(Boolean);
 	const spells = [row.summoner1Id, row.summoner2Id].map((id) => (id ? (SPELLS[id] ?? `hechizo ${id}`) : null)).filter(Boolean);
-	const participants = await container.prisma.matchParticipant.findMany({
-		where: { matchId: row.matchId },
-		select: {
-			puuid: true,
-			participantId: true,
-			teamId: true,
-			teamPosition: true,
-			championName: true,
-			riotIdGameName: true,
-			summonerName: true,
-			kills: true,
-			deaths: true,
-			assists: true,
-			totalMinionsKilled: true,
-			neutralMinionsKilled: true,
-			goldEarned: true
-		}
-	});
+	const participants = await container.prisma.orm.public.MatchParticipant.where({ matchId: row.matchId })
+		.select(
+			'puuid',
+			'participantId',
+			'teamId',
+			'teamPosition',
+			'championName',
+			'riotIdGameName',
+			'summonerName',
+			'kills',
+			'deaths',
+			'assists',
+			'totalMinionsKilled',
+			'neutralMinionsKilled',
+			'goldEarned'
+		)
+		.all();
 	const opponent =
 		row.teamPosition && row.teamId !== null
 			? participants.find((participant) => participant.teamPosition === row.teamPosition && participant.teamId !== row.teamId)
@@ -682,32 +678,31 @@ export async function matchDetail(discordId: string, name: string, filter: Queue
 			.filter((participant) => participant.teamId === row.teamId && participant.participantId !== null)
 			.map((participant) => participant.participantId!);
 		const [positions, combatEvents, objectives] = await Promise.all([
-			container.prisma.matchTimelinePosition.findMany({
-				where: { matchId: row.matchId, puuid },
-				orderBy: { timestamp: 'asc' },
-				take: 100,
-				select: { timestamp: true, x: true, y: true }
-			}),
-			container.prisma.matchTimelineEvent.findMany({
-				where: {
-					matchId: row.matchId,
-					type: 'CHAMPION_KILL',
-					OR: [{ killerPuuid: puuid }, { victimPuuid: puuid }, { killerId: row.participantId }, { victimId: row.participantId }]
-				},
-				orderBy: { timestamp: 'asc' },
-				take: 30,
-				select: { timestamp: true, killerId: true, killerPuuid: true, victimId: true, victimPuuid: true, x: true, y: true }
-			}),
-			container.prisma.matchTimelineEvent.findMany({
-				where: {
-					matchId: row.matchId,
-					type: { in: ['ELITE_MONSTER_KILL', 'BUILDING_KILL'] },
-					killerId: { in: teammateParticipantIds }
-				},
-				orderBy: { timestamp: 'asc' },
-				take: 15,
-				select: { timestamp: true, monsterType: true, monsterSubType: true, buildingType: true, laneType: true, x: true, y: true }
-			})
+			container.prisma.orm.public.MatchTimelinePosition.where({ matchId: row.matchId, puuid })
+				.orderBy((position) => position.timestamp.asc())
+				.limit(100)
+				.select('timestamp', 'x', 'y')
+				.all(),
+			container.prisma.orm.public.MatchTimelineEvent.where({ matchId: row.matchId, type: 'CHAMPION_KILL' })
+				.where((event) =>
+					or(
+						event.killerPuuid.eq(puuid),
+						event.victimPuuid.eq(puuid),
+						event.killerId.eq(row.participantId),
+						event.victimId.eq(row.participantId)
+					)
+				)
+				.orderBy((event) => event.timestamp.asc())
+				.limit(30)
+				.select('timestamp', 'killerId', 'killerPuuid', 'victimId', 'victimPuuid', 'x', 'y')
+				.all(),
+			container.prisma.orm.public.MatchTimelineEvent.where((event) =>
+				and(event.matchId.eq(row.matchId), event.type.in(['ELITE_MONSTER_KILL', 'BUILDING_KILL']), event.killerId.in(teammateParticipantIds))
+			)
+				.orderBy((event) => event.timestamp.asc())
+				.limit(15)
+				.select('timestamp', 'monsterType', 'monsterSubType', 'buildingType', 'laneType', 'x', 'y')
+				.all()
 		]);
 
 		const playerName = (puuidValue: string | null, participantId: number | null): string => {
@@ -776,40 +771,43 @@ export async function matchCoachingAnalysis(discordId: string, name: string, fil
 		return `${HEADER}\n${name}: no tengo una partida número ${index} guardada${filter === 'todas' ? '' : ` en ${filter}`}.`;
 
 	const intro = `${name} — ${date(row.match.gameStartTimestamp)} · ${row.match.queueLabel} · parche ${row.match.gameVersion?.split('.').slice(0, 2).join('.') ?? '?'} · ${row.win ? 'victoria' : 'derrota'}.`;
-	const participants = await container.prisma.matchParticipant.findMany({
-		where: { matchId: row.matchId },
-		select: {
-			participantId: true,
-			puuid: true,
-			teamId: true,
-			teamPosition: true,
-			individualPosition: true,
-			championName: true,
-			kills: true,
-			deaths: true,
-			assists: true,
-			goldEarned: true,
-			totalMinionsKilled: true,
-			neutralMinionsKilled: true,
-			champLevel: true,
-			visionScore: true
-		}
-	});
+	const participants = await container.prisma.orm.public.MatchParticipant.where({ matchId: row.matchId })
+		.select(
+			'participantId',
+			'puuid',
+			'teamId',
+			'teamPosition',
+			'individualPosition',
+			'championName',
+			'kills',
+			'deaths',
+			'assists',
+			'goldEarned',
+			'totalMinionsKilled',
+			'neutralMinionsKilled',
+			'champLevel',
+			'visionScore'
+		)
+		.all();
 	const lobbyHistory = await Promise.all(
 		participants.map(async ({ puuid }) => {
-			const priorGames = await container.prisma.matchParticipant.findMany({
-				where: {
-					puuid,
-					match: {
-						queueId: row.match.queueId,
-						gameStartTimestamp: { lt: row.match.gameStartTimestamp }
-					}
-				},
-				orderBy: { match: { gameStartTimestamp: 'desc' } },
-				take: 20,
-				select: { win: true }
-			});
-			return { puuid, games: priorGames.length, wins: priorGames.filter((game) => game.win).length };
+			const priorGames = await container.prisma.orm.public.MatchRecord.where((match) =>
+				and(
+					match.queueId.eq(row.match.queueId),
+					match.gameStartTimestamp.lt(row.match.gameStartTimestamp),
+					match.participants.some({ puuid })
+				)
+			)
+				.orderBy((match) => match.gameStartTimestamp.desc())
+				.limit(20)
+				.select('matchId')
+				.include('participants', (matchParticipants) => matchParticipants.where({ puuid }).select('win'))
+				.all();
+			return {
+				puuid,
+				games: priorGames.length,
+				wins: priorGames.reduce((wins, game) => wins + game.participants.filter((participant) => participant.win).length, 0)
+			};
 		})
 	);
 	const behavior = await storedMatchBehavior(puuid, row.matchId);
@@ -835,44 +833,32 @@ export async function matchCoachingAnalysis(discordId: string, name: string, fil
 	}
 
 	const [positions, events] = await Promise.all([
-		container.prisma.matchTimelinePosition.findMany({
-			where: { matchId: row.matchId },
-			orderBy: [{ timestamp: 'asc' }, { participantId: 'asc' }],
-			take: 1_000,
-			select: {
-				participantId: true,
-				timestamp: true,
-				x: true,
-				y: true,
-				totalGold: true,
-				xp: true,
-				level: true,
-				minionsKilled: true,
-				jungleMinionsKilled: true
-			}
-		}),
-		container.prisma.matchTimelineEvent.findMany({
-			where: { matchId: row.matchId },
-			orderBy: { timestamp: 'asc' },
-			take: 1_000,
-			select: {
-				timestamp: true,
-				type: true,
-				teamId: true,
-				killerId: true,
-				victimId: true,
-				assistingParticipantIdsJson: true,
-				bounty: true,
-				shutdownBounty: true,
-				monsterType: true,
-				monsterSubType: true,
-				buildingType: true,
-				laneType: true,
-				creatorId: true,
-				x: true,
-				y: true
-			}
-		})
+		container.prisma.orm.public.MatchTimelinePosition.where({ matchId: row.matchId })
+			.orderBy([(position) => position.timestamp.asc(), (position) => position.participantId.asc()])
+			.limit(1_000)
+			.select('participantId', 'timestamp', 'x', 'y', 'totalGold', 'xp', 'level', 'minionsKilled', 'jungleMinionsKilled')
+			.all(),
+		container.prisma.orm.public.MatchTimelineEvent.where({ matchId: row.matchId })
+			.orderBy((event) => event.timestamp.asc())
+			.limit(1_000)
+			.select(
+				'timestamp',
+				'type',
+				'teamId',
+				'killerId',
+				'victimId',
+				'assistingParticipantIdsJson',
+				'bounty',
+				'shutdownBounty',
+				'monsterType',
+				'monsterSubType',
+				'buildingType',
+				'laneType',
+				'creatorId',
+				'x',
+				'y'
+			)
+			.all()
 	]);
 
 	const evidence = buildMatchCoachEvidence({

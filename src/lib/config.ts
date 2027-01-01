@@ -1,32 +1,34 @@
 import { z } from 'zod';
 
-/**
- * Centralized environment configuration with validation.
- * Fails fast at startup if required vars are missing or invalid.
- */
-export const configSchema = z.object({
-	// Required
+const databaseUrl = z.string().url().refine((value) => {
+	return /^postgres(?:ql)?:\/\//i.test(value);
+}, 'DATABASE_URL must be a PostgreSQL connection URL');
+
+const redisUrl = z.string().url().refine((value) => {
+	return /^rediss?:\/\//i.test(value);
+}, 'REDIS_URL must be a Redis connection URL');
+
+const commonConfigSchema = z.object({
 	RIOT_API_KEY: z.string().min(1, 'RIOT_API_KEY is required'),
-	DISCORD_TOKEN: z.string().min(1, 'DISCORD_TOKEN is required'),
-
-	// Optional (needed for OAuth/invite URLs, but not for basic bot operation)
-	DISCORD_CLIENT_ID: z.string().optional(),
-
-	// Optional with defaults
+	DATABASE_URL: databaseUrl,
+	REDIS_URL: redisUrl,
 	NODE_ENV: z.enum(['development', 'production']).default('development'),
 	LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'none']).default('info'),
+});
+
+export const configSchema = commonConfigSchema.extend({
+	DISCORD_TOKEN: z.string().min(1, 'DISCORD_TOKEN is required'),
+	DISCORD_CLIENT_ID: z.string().optional(),
 	PORT: z.coerce.number().int().positive().default(3000),
 
-	// Database (SQLite file path)
-	DATABASE_URL: z.string().default('file:./data.db'),
-
-	// Feature flags
 	ENABLE_TUI: z.coerce.boolean().default(false),
 });
 
 export type Config = z.infer<typeof configSchema>;
+export type WorkerConfig = z.infer<typeof commonConfigSchema>;
 
 let parsedConfig: Config | null = null;
+let parsedWorkerConfig: WorkerConfig | null = null;
 
 export function getConfig(): Config {
 	if (!parsedConfig) {
@@ -46,4 +48,16 @@ export function getConfig(): Config {
  */
 export function validateConfig(): Config {
 	return getConfig();
+}
+
+export function validateWorkerConfig(): WorkerConfig {
+	if (!parsedWorkerConfig) {
+		const result = commonConfigSchema.safeParse(process.env);
+		if (!result.success) {
+			const issues = result.error.issues.map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`).join('\n');
+			throw new Error(`Invalid worker configuration:\n${issues}`);
+		}
+		parsedWorkerConfig = result.data;
+	}
+	return parsedWorkerConfig;
 }

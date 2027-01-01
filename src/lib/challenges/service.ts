@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { container } from '@sapphire/framework';
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, type ContainerBuilder, type Guild } from 'discord.js';
-import type { ChallengeConfig, RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { createLogger } from '../logger.js';
 import { cleanDisplayName } from '../profile/stats.js';
 import { card, text } from '../ui.js';
@@ -32,6 +33,9 @@ import {
 	type RankingData
 } from './render.js';
 import { formatDayMonth, formatMonthYear, monthRange, monthRangeFromKey } from './time.js';
+
+type ChallengeConfig = Scalars<Models.public_ChallengeConfig>;
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const log = createLogger('challenges');
 
@@ -215,7 +219,7 @@ export async function refreshGuildChallenges(guild: Guild, options: { force?: bo
 	const { prisma } = container;
 	const now = options.now ?? new Date();
 
-	const found = await prisma.challengeConfig.findUnique({ where: { guildId: guild.id } });
+	const found = await prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).first();
 	if (!found?.enabled || !found.channelId) return null;
 	let config: ChallengeConfig = found;
 	const channelId = found.channelId;
@@ -245,10 +249,10 @@ export async function refreshGuildChallenges(guild: Guild, options: { force?: bo
 		await upsertMessage(guild, rankingChannelId, null, imagePayload(image, 'ranking-final', note, false, 'Ranking final del mes')).catch((error) => log.warn(`No pude publicar el ranking final: ${String(error)}`));
 	}
 
-	config = await prisma.challengeConfig.update({
-		where: { guildId: guild.id },
-		data: { announcedWeekStart: week.weekStart, rankingMonth: month.key }
-	});
+	config = (await prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).updateFirst({
+		announcedWeekStart: week.weekStart,
+		rankingMonth: month.key
+	})) ?? config;
 
 	// --- Imágenes
 	const boardData = buildBoardData(guild, week, progress, roster);
@@ -273,7 +277,7 @@ export async function refreshGuildChallenges(guild: Guild, options: { force?: bo
 			if (id) {
 				lastRendered.set(cacheKey, hash);
 				updatedMessages++;
-				if (id !== currentId) config = await prisma.challengeConfig.update({ where: { guildId: guild.id }, data: { [update.key]: id } });
+				if (id !== currentId) config = (await prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).updateFirst({ [update.key]: id })) ?? config;
 			}
 		} catch (error) {
 			log.warn(`No pude actualizar ${update.key} en ${guild.id}: ${String(error)}`);
@@ -311,7 +315,10 @@ async function announceCompletions(guild: Guild, channelId: string, week: WeekWi
 
 /** Actualiza todos los servidores con challenges activos. La usa el job que corre cada 10 minutos. */
 export async function refreshAllChallenges(): Promise<string> {
-	const configs = await container.prisma.challengeConfig.findMany({ where: { enabled: true, channelId: { not: null } } });
+	const configs = await container.prisma.orm.public.ChallengeConfig
+		.where({ enabled: true })
+		.where((config) => config.channelId.isNotNull())
+		.all();
 	let refreshed = 0;
 	let completions = 0;
 
@@ -340,7 +347,7 @@ export type PersonalResult = { kind: 'image'; image: Buffer } | { kind: 'disable
 
 export async function renderPersonalProgress(guild: Guild, discordId: string, now: Date = new Date()): Promise<PersonalResult> {
 	const { prisma } = container;
-	const config = await prisma.challengeConfig.findUnique({ where: { guildId: guild.id } });
+	const config = await prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).first();
 	if (!config?.enabled) return { kind: 'disabled' };
 
 	const week = await ensureWeek(guild.id, now);
@@ -408,7 +415,7 @@ export interface ChallengeStatus {
 }
 
 export async function getChallengeStatus(guild: Guild, now: Date = new Date()): Promise<ChallengeStatus | null> {
-	const config = await container.prisma.challengeConfig.findUnique({ where: { guildId: guild.id } });
+	const config = await container.prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).first();
 	if (!config) return null;
 
 	const week = await ensureWeek(guild.id, now);
@@ -432,7 +439,7 @@ export async function regenerateWeek(guild: Guild, now: Date = new Date()): Prom
 	const progress = await loadWeekProgress(week);
 	if (progress.some((row) => row.completedAt !== null)) return 'has-completions';
 
-	await prisma.challengeWeek.delete({ where: { id: week.id } });
+	await prisma.orm.public.ChallengeWeek.where({ id: week.id }).deleteFirst();
 	lastRendered.delete(`${guild.id}:boardMessageId`);
 	lastRendered.delete(`${guild.id}:podiumMessageId`);
 	return 'regenerated';

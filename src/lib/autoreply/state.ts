@@ -1,4 +1,5 @@
 import { container } from '@sapphire/framework';
+import { or } from '@prisma/orm-postgres/orm-client';
 import { createLogger } from '../logger.js';
 import { clearGuildBaits } from './conversations.js';
 
@@ -20,23 +21,23 @@ export function ensureAutoReplyLoaded(): Promise<void> {
 	if (loading) return loading;
 	if (Date.now() < retryAt) return Promise.resolve();
 
-	loading = container.prisma.guild
-		.findMany({
-			where: { OR: [{ autoReplyEnabled: true }, { autoReplyTimeouts: true }, { aiEnabled: true }] },
-			select: { id: true, autoReplyEnabled: true, autoReplyTimeouts: true, aiEnabled: true }
-		})
-		.then((rows: Array<{ id: string; autoReplyEnabled: boolean; autoReplyTimeouts: boolean; aiEnabled: boolean }>) => {
+	loading = (async () => {
+		try {
+			const rows = await container.prisma.orm.public.Guild
+				.select('id', 'autoReplyEnabled', 'autoReplyTimeouts', 'aiEnabled')
+				.where((guild) => or(guild.autoReplyEnabled.eq(true), guild.autoReplyTimeouts.eq(true), guild.aiEnabled.eq(true)))
+				.all();
 			for (const row of rows) {
 				if (row.autoReplyEnabled) enabledGuilds.add(row.id);
 				if (row.autoReplyTimeouts) timeoutGuilds.add(row.id);
 				if (row.aiEnabled) aiGuilds.add(row.id);
 			}
-		})
-		.catch((error: unknown) => {
+		} catch (error) {
 			loading = null;
 			retryAt = Date.now() + RETRY_AFTER_MS;
 			log.warn('No pude leer el estado del autoreply (¿falta correr "npx prisma migrate deploy"?).', error);
-		});
+		}
+	})();
 
 	return loading;
 }
@@ -46,8 +47,7 @@ export function isAutoReplyEnabled(guildId: string): boolean {
 }
 
 export async function setAutoReplyEnabled(guildId: string, enabled: boolean): Promise<void> {
-	await container.prisma.guild.upsert({
-		where: { id: guildId },
+	await container.prisma.orm.public.Guild.upsert({
 		create: { id: guildId, autoReplyEnabled: enabled },
 		update: { autoReplyEnabled: enabled }
 	});
@@ -64,8 +64,7 @@ export function isAutoReplyTimeoutsEnabled(guildId: string): boolean {
 }
 
 export async function setAutoReplyTimeoutsEnabled(guildId: string, enabled: boolean): Promise<void> {
-	await container.prisma.guild.upsert({
-		where: { id: guildId },
+	await container.prisma.orm.public.Guild.upsert({
 		create: { id: guildId, autoReplyTimeouts: enabled },
 		update: { autoReplyTimeouts: enabled }
 	});
@@ -79,8 +78,7 @@ export function isAiEnabled(guildId: string): boolean {
 }
 
 export async function setAiEnabled(guildId: string, enabled: boolean): Promise<void> {
-	await container.prisma.guild.upsert({
-		where: { id: guildId },
+	await container.prisma.orm.public.Guild.upsert({
 		create: { id: guildId, aiEnabled: enabled },
 		update: { aiEnabled: enabled }
 	});

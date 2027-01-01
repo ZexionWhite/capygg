@@ -5,11 +5,12 @@ import { blue, gray, green, magenta, magentaBright, white, yellow } from 'colore
 import { startVerificationWorker } from '../lib/verification/worker.js';
 import { migrateLegacyRoleKeys } from '../lib/roles.js';
 import { createLogger } from '../lib/logger.js';
-import { startRiotDataWorkers } from '../lib/riot/data-sync-worker.js';
 import { startChampionCatalogWorker } from '../lib/riot/champion-catalog.js';
 import { refreshAllChallenges } from '../lib/challenges/service.js';
 import { expireLfgPosts } from '../lib/lfg/service.js';
-import { scheduleCronJob } from '../lib/scheduler.js';
+import { startPlayerAutomationWorker } from '../lib/player/automation-queue.js';
+import { registerManagedCronJob, scheduleCronJob } from '../lib/scheduler.js';
+import { enqueueRiotDataJob, RIOT_DATA_SCHEDULES } from '../lib/riot/data-sync-queue.js';
 
 const logger = createLogger('ready');
 
@@ -24,8 +25,13 @@ export class UserEvent extends Listener {
 		this.printStoreDebugInformation();
 		void migrateLegacyRoleKeys().catch((error) => logger.error('Failed to migrate legacy role keys.', error));
 		startVerificationWorker();
-		startRiotDataWorkers();
 		startChampionCatalogWorker();
+		void startPlayerAutomationWorker().catch((error: unknown) => {
+			logger.error('Failed to start Discord player automation worker.', error);
+		});
+		for (const job of RIOT_DATA_SCHEDULES) {
+			registerManagedCronJob(job.name, job.pattern, () => enqueueRiotDataJob(job.name));
+		}
 		// Cierra las búsquedas de /lfg y /duo que vencieron.
 		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts);
 		// Actualiza los challenges y el ranking unos minutos después de cada sincronización de partidas.

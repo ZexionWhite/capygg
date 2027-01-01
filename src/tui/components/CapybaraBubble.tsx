@@ -4,7 +4,7 @@ import { EASTER_EGGS, IDLE_MESSAGES, WORKING_MESSAGES, pickMessage } from '../me
 import { C } from '../theme.js';
 import type { CompletionMessage } from '../types.js';
 
-export function CapybaraBubble({ busy, completion }: { busy: boolean; completion: CompletionMessage | null }) {
+export function CapybaraBubble({ busy, completion, compact = false }: { busy: boolean; completion: CompletionMessage | null; compact?: boolean }) {
 	const [message, setMessage] = useState('The capybaras are awake. Mostly.');
 
 	useEffect(() => {
@@ -39,7 +39,7 @@ export function CapybaraBubble({ busy, completion }: { busy: boolean; completion
 
 	return (
 		<Box flexDirection="row" alignItems="center" marginRight={1}>
-			<Box borderStyle="round" borderColor={completion ? (completion.success ? C.green : C.red) : C.border} paddingX={1} maxWidth={42} flexShrink={1}>
+			<Box borderStyle="round" borderColor={completion ? (completion.success ? C.green : C.red) : C.border} paddingX={1} maxWidth={compact ? 24 : 42} flexShrink={1}>
 				<Text color={completion ? (completion.success ? C.green : C.red) : C.text} italic wrap="wrap">
 					{message}
 				</Text>

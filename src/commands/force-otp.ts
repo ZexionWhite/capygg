@@ -98,9 +98,7 @@ export class ForceOtpCommand extends Command {
 			);
 		}
 
-		const account = await this.container.prisma.riotAccount.findUnique({
-			where: { discordId: user.id }
-		});
+		const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: user.id }).first();
 
 		if (!account) {
 			return interaction.editReply(
@@ -108,14 +106,7 @@ export class ForceOtpCommand extends Command {
 			);
 		}
 
-		const storedRole = await this.container.prisma.guildRole.findUnique({
-			where: {
-				guildId_key: {
-					guildId: interaction.guildId,
-					key: 'OTP'
-				}
-			}
-		});
+		const storedRole = await this.container.prisma.orm.public.GuildRole.where({ guildId: interaction.guildId, key: 'OTP' }).first();
 
 		if (!storedRole) {
 			return interaction.editReply(
@@ -139,38 +130,32 @@ export class ForceOtpCommand extends Command {
 			);
 		}
 
-		await this.container.prisma.otpOverride.create({
-			data: {
-				guildId: interaction.guildId,
-				discordId: user.id,
+		await this.container.prisma.orm.public.OtpOverride.create({
+			guildId: interaction.guildId,
+			discordId: user.id,
+			puuid: account.puuid,
+			championId,
+			actorDiscordId: interaction.user.id,
+			reason
+		});
+
+		await this.container.prisma.orm.public.DistinctionAward.create({
+			guildId: interaction.guildId,
+			discordId: user.id,
+			key: 'OTP',
+			source: 'manual'
+		});
+
+		await this.container.prisma.orm.public.AuditLog.create({
+			guildId: interaction.guildId,
+			actorDiscordId: interaction.user.id,
+			action: 'FORCE_VERIFY_OTP',
+			details: JSON.stringify({
+				targetDiscordId: user.id,
 				puuid: account.puuid,
 				championId,
-				actorDiscordId: interaction.user.id,
 				reason
-			}
-		});
-
-		await this.container.prisma.distinctionAward.create({
-			data: {
-				guildId: interaction.guildId,
-				discordId: user.id,
-				key: 'OTP',
-				source: 'manual'
-			}
-		});
-
-		await this.container.prisma.auditLog.create({
-			data: {
-				guildId: interaction.guildId,
-				actorDiscordId: interaction.user.id,
-				action: 'FORCE_VERIFY_OTP',
-				details: JSON.stringify({
-					targetDiscordId: user.id,
-					puuid: account.puuid,
-					championId,
-					reason
-				})
-			}
+			})
 		});
 
 		await member.roles.add(role, `OTP verificado manualmente por ${interaction.user.id}`);

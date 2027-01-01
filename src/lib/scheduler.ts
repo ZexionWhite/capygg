@@ -1,5 +1,6 @@
 import { schedule } from 'node-cron';
 import { createLogger } from './logger.js';
+import { withDistributedCronSlot } from './riot/distributed-request-limiter.js';
 
 const logger = createLogger('cron');
 
@@ -9,7 +10,9 @@ interface CronJobOptions {
 }
 
 interface RegisteredJob {
-	task: ReturnType<typeof schedule>;
+	name: string;
+	task: ReturnType<typeof schedule> | null;
+	managed: boolean;
 	expression: string;
 	timezone?: string;
 	registeredAt: number;
@@ -20,12 +23,14 @@ interface RegisteredJob {
 	running: boolean;
 	lastStatus: 'scheduled' | 'running' | 'success' | 'failed' | 'skipped';
 	lastSummary: string | null;
+	activePromise: Promise<void> | null;
 	execute: () => Promise<void>;
 }
 
 export interface CronJobSnapshot {
 	name: string;
 	expression: string;
+	managed: boolean;
 	timezone?: string;
 	registeredAt: number;
 	lastRunAt: number | null;
@@ -46,10 +51,25 @@ export function scheduleCronJob(
 	handler: () => Promise<string | void>,
 	options: CronJobOptions = {}
 ): void {
-	jobs.get(name)?.task.stop();
+	registerJob(name, expression, handler, options, false);
+}
 
+export function registerManagedCronJob(name: string, expression: string, handler: () => Promise<string | void>): void {
+	registerJob(name, expression, handler, {}, true);
+}
+
+function registerJob(
+	name: string,
+	expression: string,
+	handler: () => Promise<string | void>,
+	options: CronJobOptions,
+	managed: boolean
+): void {
+	jobs.get(name)?.task?.stop();
 	const job: RegisteredJob = {
-		task: undefined as unknown as ReturnType<typeof schedule>,
+		name,
+		task: null,
+		managed,
 		expression,
 		timezone: options.timezone,
 		registeredAt: Date.now(),
@@ -60,6 +80,7 @@ export function scheduleCronJob(
 		running: false,
 		lastStatus: 'scheduled',
 		lastSummary: null,
+		activePromise: null,
 		execute: async () => {
 			if (job.running) {
 				job.lastStatus = 'skipped';
@@ -73,7 +94,7 @@ export function scheduleCronJob(
 			const startedAt = Date.now();
 			logger.info(`${name} started.`);
 			try {
-				const summary = await handler();
+				const summary = await withDistributedCronSlot(handler);
 				job.lastDurationMs = Date.now() - startedAt;
 				job.lastStatus = 'success';
 				job.lastSummary = summary ?? null;
@@ -90,29 +111,49 @@ export function scheduleCronJob(
 		}
 	};
 
-	job.task = schedule(
-		expression,
-		() => void job.execute(),
-		options.timezone ? { timezone: options.timezone } : undefined
-	);
+	if (!managed) {
+		job.task = schedule(
+			expression,
+			() => void invoke(job),
+			options.timezone ? { timezone: options.timezone } : undefined
+		);
+	}
 	jobs.set(name, job);
-	logger.info(`${name} scheduled (${expression})${options.timezone ? ` · ${options.timezone}` : ''}.`);
-	if (options.runOnStart) void job.execute();
+	logger.info(`${name} ${managed ? 'registered as a durable worker schedule' : `scheduled (${expression})${options.timezone ? ` · ${options.timezone}` : ''}`}.`);
+	if (options.runOnStart && !managed) void invoke(job);
+}
+
+function invoke(job: RegisteredJob): Promise<void> {
+	if (job.running) {
+		job.lastStatus = 'skipped';
+		logger.warn(`${job.name} skipped: previous execution is still running.`);
+		return Promise.resolve();
+	}
+	const execution = job.execute();
+	job.activePromise = execution;
+	const clearActive = () => {
+		if (job.activePromise === execution) job.activePromise = null;
+	};
+	void execution.then(clearActive, clearActive);
+	return execution;
 }
 
 export function getCronJobs(): CronJobSnapshot[] {
 	return [...jobs.entries()].map(([name, job]) => {
-		const task = job.task as unknown as { getNextRun?: () => Date | null };
 		let nextRunAt: number | null = null;
-		try {
-			const next = task.getNextRun?.();
-			if (next instanceof Date) nextRunAt = next.getTime();
-		} catch {
-			// Some node-cron versions do not expose the next scheduled date.
+		if (job.task) {
+			const task = job.task as unknown as { getNextRun?: () => Date | null };
+			try {
+				const next = task.getNextRun?.();
+				if (next instanceof Date) nextRunAt = next.getTime();
+			} catch {
+				// Some node-cron versions do not expose the next scheduled date.
+			}
 		}
 		return {
 			name,
 			expression: job.expression,
+			managed: job.managed,
 			timezone: job.timezone,
 			registeredAt: job.registeredAt,
 			lastRunAt: job.lastRunAt,
@@ -130,14 +171,17 @@ export function getCronJobs(): CronJobSnapshot[] {
 export async function runCronJob(name: string): Promise<boolean> {
 	const job = jobs.get(name);
 	if (!job || job.running) return false;
-	await job.execute();
+	await invoke(job);
 	return true;
 }
 
-export function stopCronJobs(): void {
+export async function stopCronJobs(): Promise<void> {
+	const active: Promise<void>[] = [];
 	for (const [name, job] of jobs) {
-		job.task.stop();
+		job.task?.stop();
+		if (job.activePromise) active.push(job.activePromise);
 		logger.info(`${name} stopped.`);
 	}
 	jobs.clear();
+	await Promise.all(active);
 }

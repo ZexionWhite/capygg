@@ -1,4 +1,5 @@
 import { container } from '@sapphire/framework';
+import { and } from '@prisma/orm-postgres/orm-client';
 import { SR_QUEUE_IDS } from '../profile/stats.js';
 
 /**
@@ -38,18 +39,18 @@ let championCache: { at: number; counts: Promise<Map<number, PositionCounts>> } 
 export function loadChampionPositionCounts(): Promise<Map<number, PositionCounts>> {
 	if (championCache && Date.now() - championCache.at < PRIORS_TTL_MS) return championCache.counts;
 
-	const counts = container.prisma.matchParticipant
-		.groupBy({
-			by: ['championId', 'teamPosition'],
-			where: { teamPosition: { in: [...POSITIONS] }, match: { queueId: { in: [...SR_QUEUE_IDS] } } },
-			_count: { _all: true }
-		})
+	const counts = container.prisma.orm.public.MatchParticipant
+		.where((participant) =>
+			and(participant.teamPosition.in([...POSITIONS]), participant.match.some((match) => match.queueId.in([...SR_QUEUE_IDS])))
+		)
+		.groupBy('championId', 'teamPosition')
+		.aggregate((aggregate) => ({ count: aggregate.count() }))
 		.then((rows) => {
 			const byChampion = new Map<number, PositionCounts>();
 			for (const row of rows) {
 				if (!isPosition(row.teamPosition)) continue;
 				const entry = byChampion.get(row.championId) ?? {};
-				entry[row.teamPosition] = row._count._all;
+				entry[row.teamPosition] = row.count;
 				byChampion.set(row.championId, entry);
 			}
 			return byChampion;
@@ -71,16 +72,21 @@ export async function loadPlayerPositionCounts(puuids: readonly string[]): Promi
 	if (puuids.length === 0) return byPlayer;
 
 	try {
-		const rows = await container.prisma.matchParticipant.groupBy({
-			by: ['puuid', 'teamPosition'],
-			where: { puuid: { in: [...puuids] }, teamPosition: { in: [...POSITIONS] }, match: { queueId: { in: [...SR_QUEUE_IDS] } } },
-			_count: { _all: true }
-		});
+		const rows = await container.prisma.orm.public.MatchParticipant
+			.where((participant) =>
+				and(
+					participant.puuid.in([...puuids]),
+					participant.teamPosition.in([...POSITIONS]),
+					participant.match.some((match) => match.queueId.in([...SR_QUEUE_IDS]))
+				)
+			)
+			.groupBy('puuid', 'teamPosition')
+			.aggregate((aggregate) => ({ count: aggregate.count() }));
 
 		for (const row of rows) {
 			if (!isPosition(row.teamPosition)) continue;
 			const entry = byPlayer.get(row.puuid) ?? {};
-			entry[row.teamPosition] = row._count._all;
+			entry[row.teamPosition] = row.count;
 			byPlayer.set(row.puuid, entry);
 		}
 	} catch (error) {

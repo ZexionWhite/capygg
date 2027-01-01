@@ -26,8 +26,8 @@ export interface HelpContext {
 
 export async function loadHelpContext(options: { userId: string; guildId: string | null; isAdmin: boolean }): Promise<HelpContext> {
 	const [account, guild] = await Promise.all([
-		container.prisma.riotAccount.findUnique({ where: { discordId: options.userId } }),
-		options.guildId ? container.prisma.guild.findUnique({ where: { id: options.guildId } }) : Promise.resolve(null)
+		container.prisma.orm.public.RiotAccount.where({ discordId: options.userId }).first(),
+		options.guildId ? container.prisma.orm.public.Guild.where({ id: options.guildId }).first() : Promise.resolve(null)
 	]);
 
 	return {

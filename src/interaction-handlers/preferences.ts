@@ -30,7 +30,7 @@ export class PreferencesHandler extends InteractionHandler {
 
 	public override async run(interaction: ButtonInteraction | StringSelectMenuInteraction, action: PreferenceAction) {
 		try {
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (!account) {
 				return await interaction.reply(ephemeralNoticeMessage('info', 'Los avisos son para miembros verificados. Vinculá tu cuenta desde el panel de verificación.', 'Todavía no verificaste tu cuenta'));
 			}
@@ -60,8 +60,7 @@ export class PreferencesHandler extends InteractionHandler {
 					await interaction.deferUpdate();
 					const selected = new Set(interaction.values);
 					const flags = { playsSolo: selected.has('SOLO'), playsFlex: selected.has('FLEX'), playsNormals: selected.has('NORMALS'), playsAram: selected.has('ARAM') };
-					await this.container.prisma.playerGuildPreference.upsert({
-						where: { guildId_discordId: { guildId: interaction.guild.id, discordId: interaction.user.id } },
+					await this.container.prisma.orm.public.PlayerGuildPreference.upsert({
 						create: { guildId: interaction.guild.id, discordId: interaction.user.id, ...flags },
 						update: flags
 					});

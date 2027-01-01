@@ -1,4 +1,5 @@
 import { createLogger } from '../logger.js';
+import { blockRiotHost, withDistributedRiotSlot } from './distributed-request-limiter.js';
 
 export type RiotRequestPriority = 'critical' | 'normal' | 'background';
 
@@ -133,8 +134,7 @@ class RiotRequestQueue {
             const startedAt = Date.now();
             this.activeRequests.set(entry.sequence, { priority: entry.priority, region: entry.region, method: entry.method, startedAt });
 
-            void entry
-                .task()
+            void withDistributedRiotSlot(entry.region, entry.task)
                 .then((value) => { this.completed++; entry.resolve(value); }, (error) => { this.failed++; entry.reject(error); })
                 .finally(() => {
                     this.active--;
@@ -218,12 +218,12 @@ class RiotRateLimiter {
         }
     }
 
-    public observeResponse(
+    public async observeResponse(
         region: string,
         method: string,
         response: Response,
         requestStartedAt: number
-    ): void {
+    ): Promise<void> {
         this.updateWindows(
             this.applicationWindows,
             region,
@@ -271,6 +271,7 @@ class RiotRateLimiter {
         logger.warn(
             `Riot rate limit reached (${limitType ?? 'unknown'}); pausing ${region} for ${retryAfter}ms.`
         );
+        await blockRiotHost(region, retryAfter);
     }
 
     public getRetryAfterMs(response: Response): number | null {

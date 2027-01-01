@@ -24,7 +24,7 @@ export async function findDuoRecipients(options: { guild: Guild; hostId: string;
 
 	if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
 
-	const accounts = (await prisma.riotAccount.findMany()).filter((account) => {
+	const accounts = (await prisma.orm.public.RiotAccount.all()).filter((account) => {
 		if (account.discordId === options.hostId) return false;
 		const member = guild.members.cache.get(account.discordId);
 		return Boolean(member && !member.user.bot);
@@ -32,7 +32,9 @@ export async function findDuoRecipients(options: { guild: Guild; hostId: string;
 	if (accounts.length === 0) return [];
 
 	// Avisos activados y sin un DM de dúo reciente.
-	const preferences = await prisma.userNotificationPreference.findMany({ where: { discordId: { in: accounts.map((account) => account.discordId) } } });
+	const preferences = await prisma.orm.public.UserNotificationPreference.where((preference) =>
+		preference.discordId.in(accounts.map((account) => account.discordId))
+	).all();
 	const preferenceById = new Map(preferences.map((row) => [row.discordId, row]));
 	const now = Date.now();
 	const reachable = accounts.filter((account) => {
@@ -44,18 +46,21 @@ export async function findDuoRecipients(options: { guild: Guild; hostId: string;
 
 	// Elo guardado en la cola buscada.
 	const queueKey = options.queue === 'FLEX' ? QUEUES.FLEX : QUEUES.SOLO;
-	const snapshots = await prisma.rankSnapshot.findMany({ where: { queue: queueKey, puuid: { in: reachable.map((account) => account.puuid) } }, orderBy: { createdAt: 'desc' } });
+	const snapshots = await prisma.orm.public.RankSnapshot.where({ queue: queueKey })
+		.where((snapshot) => snapshot.puuid.in(reachable.map((account) => account.puuid)))
+		.orderBy((snapshot) => snapshot.createdAt.desc())
+		.all();
 	const rankByPuuid = new Map<string, DuoRank>();
 	for (const snapshot of snapshots) if (!rankByPuuid.has(snapshot.puuid)) rankByPuuid.set(snapshot.puuid, { tier: snapshot.tier, division: snapshot.division, lp: snapshot.lp });
 
 	const candidates: DuoCandidate[] = await Promise.all(
 		reachable.map(async (account) => {
-			const rows = await prisma.matchParticipant.findMany({
-				where: { puuid: account.puuid, match: { queueId: { in: SR_QUEUE_IDS } } },
-				orderBy: { match: { gameStartTimestamp: 'desc' } },
-				take: 60,
-				select: { teamPosition: true, individualPosition: true }
-			});
+			const rows = await prisma.orm.public.MatchParticipant.where({ puuid: account.puuid })
+				.where((participant) => participant.match.some((match) => match.queueId.in(SR_QUEUE_IDS)))
+				.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+				.limit(60)
+				.select('teamPosition', 'individualPosition')
+				.all();
 			const { shares, games } = laneSharesFrom(rows.map((row) => ({ lane: normalizeLane(row.teamPosition) ?? normalizeLane(row.individualPosition) })));
 			return { discordId: account.discordId, rank: rankByPuuid.get(account.puuid) ?? UNRANKED, laneShares: shares, games };
 		})

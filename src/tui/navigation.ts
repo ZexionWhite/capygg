@@ -14,3 +14,10 @@ export const NAV = [
 
 export type Page = (typeof NAV)[number]['id'];
 export type LogFilter = 'all' | 'info' | 'warn' | 'error' | 'debug';
+
+export function getNavigationRows() {
+	const midpoint = Math.ceil(NAV.length / 2);
+	return Array.from({ length: midpoint }, (_, index) =>
+		[NAV[index], NAV[index + midpoint]].filter((item): item is (typeof NAV)[number] => item !== undefined)
+	);
+}

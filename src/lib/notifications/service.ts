@@ -1,6 +1,8 @@
 import { container } from '@sapphire/framework';
+import { and } from '@prisma/orm-postgres/orm-client';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
 import type { Guild } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Models } from '../../prisma/contract.js';
 import { createLogger } from '../logger.js';
 import { cleanDisplayName, REMAKE_MAX_SECONDS } from '../profile/stats.js';
 import { NOTIFICATIONS } from './config.js';
@@ -9,6 +11,8 @@ import { formatEvent } from './messages.js';
 import { rankOrdinal } from './ranks.js';
 
 const log = createLogger('notifications');
+
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 /** Rango de Solo/Duo tal como lo informa Riot (`PLATINUM`, `II`, 52). `null` si no tiene rango. */
 export interface ObservedRank {
@@ -38,7 +42,7 @@ function unchanged(stored: StoredState, next: StoredState): boolean {
 export async function observePlayer(account: RiotAccount, rank: ObservedRank | null, guilds: readonly Guild[]): Promise<PlayerEvent[]> {
 	const { prisma } = container;
 
-	const stored = await prisma.playerNotificationState.findUnique({ where: { puuid: account.puuid } });
+	const stored = await prisma.orm.public.PlayerNotificationState.where({ puuid: account.puuid }).first();
 	const previous: StoredState | null = stored
 		? {
 				rankOrdinal: stored.rankOrdinal,
@@ -53,17 +57,19 @@ export async function observePlayer(account: RiotAccount, rank: ObservedRank | n
 	const rankChange = detectRankChange(previous, { ordinal: rank ? rankOrdinal(rank.tier, rank.division) : null, lp: rank?.lp ?? 0 });
 
 	// Resultados de Solo/Duo, del más nuevo al más viejo, sin remakes.
-	const recent = await prisma.matchParticipant.findMany({
-		where: { puuid: account.puuid, match: { queueId: NOTIFICATIONS.streakQueueId, gameDuration: { gte: REMAKE_MAX_SECONDS } } },
-		orderBy: { match: { gameStartTimestamp: 'desc' } },
-		take: NOTIFICATIONS.streakLookback,
-		select: { win: true }
-	});
+	const recent = await prisma.orm.public.MatchParticipant.where({ puuid: account.puuid })
+		.where((participant) =>
+			participant.match.some((match) => and(match.queueId.eq(NOTIFICATIONS.streakQueueId), match.gameDuration.gte(REMAKE_MAX_SECONDS)))
+		)
+		.orderBy((participant) => participant.match.gameStartTimestamp.desc())
+		.limit(NOTIFICATIONS.streakLookback)
+		.select('win')
+		.all();
 	const streaks = detectStreaks(previous, recent.map((row) => row.win));
 
 	const next: StoredState = { ...rankChange.next, ...streaks.next };
 	if (!previous || !unchanged(previous, next)) {
-		await prisma.playerNotificationState.upsert({ where: { puuid: account.puuid }, create: { puuid: account.puuid, ...next }, update: next });
+		await prisma.orm.public.PlayerNotificationState.upsert({ create: { puuid: account.puuid, ...next }, update: next });
 	}
 
 	const events = [...rankChange.events, ...streaks.events].slice(0, NOTIFICATIONS.maxEventsPerPlayer);
@@ -72,10 +78,10 @@ export async function observePlayer(account: RiotAccount, rank: ObservedRank | n
 }
 
 async function publish(account: RiotAccount, events: readonly PlayerEvent[], guilds: readonly Guild[]): Promise<void> {
-	const configs = await container.prisma.guild.findMany({
-		where: { id: { in: guilds.map((guild) => guild.id) }, notificationsChannelId: { not: null } },
-		select: { id: true, notificationsChannelId: true }
-	});
+	const configs = await container.prisma.orm.public.Guild
+		.where((guild) => and(guild.id.in(guilds.map((candidate) => candidate.id)), guild.notificationsChannelId.isNotNull()))
+		.select('id', 'notificationsChannelId')
+		.all();
 
 	for (const config of configs) {
 		const guild = guilds.find((candidate) => candidate.id === config.id);

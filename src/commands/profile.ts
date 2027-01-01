@@ -24,7 +24,7 @@ export class ProfileCommand extends Command {
 
 		try {
 			const target = interaction.options.getUser('usuario') ?? interaction.user;
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: target.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: target.id }).first();
 			if (!account) {
 				return interaction.editReply(
 					noticeMessage(

@@ -5,13 +5,9 @@ import { render } from 'ink';
 import App from './App.js';
 import { stopBot } from '../lib/bot.js';
 import { InkPictureProvider } from 'ink-picture';
+import { createLogger } from '../lib/logger.js';
 
 process.env.CAPYGG_TUI = '1';
-
-const TUI_SIZE = {
-    columns: 150,
-    rows: 45
-};
 
 /**
  * Ink 8 adds incremental line rendering and synchronized terminal updates.
@@ -38,58 +34,7 @@ function getInkStdout(): NodeJS.WriteStream {
 }
 
 const stdout = getInkStdout();
-
-/**
- * Windows Terminal supports CSI 8;rows;columns t.
- * We only attempt resizing when running inside Windows Terminal
- * and the original terminal dimensions are available.
- */
-const isWindowsTerminal =
-    process.platform === 'win32' && Boolean(process.env.WT_SESSION);
-
-const originalTerminalSize =
-    isWindowsTerminal &&
-    typeof stdout.columns === 'number' &&
-    typeof stdout.rows === 'number'
-        ? {
-              columns: stdout.columns,
-              rows: stdout.rows
-          }
-        : null;
-
-let terminalSizeChanged = false;
-let terminalSizeRestored = false;
-
-function resizeTerminal(columns: number, rows: number): void {
-    stdout.write(`\x1b[8;${rows};${columns}t`);
-}
-
-function restoreTerminalSize(): void {
-    if (
-        !terminalSizeChanged ||
-        terminalSizeRestored ||
-        !originalTerminalSize
-    ) {
-        return;
-    }
-
-    terminalSizeRestored = true;
-
-    resizeTerminal(
-        originalTerminalSize.columns,
-        originalTerminalSize.rows
-    );
-}
-
-// Resize before Ink initializes its layout.
-if (
-    originalTerminalSize &&
-    (originalTerminalSize.columns !== TUI_SIZE.columns ||
-        originalTerminalSize.rows !== TUI_SIZE.rows)
-) {
-    terminalSizeChanged = true;
-    resizeTerminal(TUI_SIZE.columns, TUI_SIZE.rows);
-}
+const logger = createLogger('tui');
 
 /**
  * pollIntervalMs al máximo que permite setTimeout (~24 días) = sin polling.
@@ -117,29 +62,29 @@ const instance = render(
     }
 );
 
-let shuttingDown = false;
+let shutdownPromise: Promise<void> | undefined;
 
-async function shutdown(): Promise<void> {
-    if (shuttingDown) return;
-
-    shuttingDown = true;
-
-    try {
-        await stopBot();
-    } finally {
-        instance.unmount();
-        restoreTerminalSize();
-    }
+function shutdown(): Promise<void> {
+    shutdownPromise ??= (async () => {
+        try {
+            await stopBot();
+        } catch (error) {
+            logger.error('TUI shutdown failed.', error);
+            process.exitCode = 1;
+        } finally {
+            instance.unmount();
+        }
+    })();
+    return shutdownPromise;
 }
 
 // Q / normal Ink exit: restore the original terminal dimensions.
 void instance.waitUntilExit().then(() => {
     instance.unmount();
-    restoreTerminalSize();
+}).catch((error: unknown) => {
+    logger.error('TUI rendering failed.', error);
+    process.exitCode = 1;
 });
-
-// Fallback for normal process termination.
-process.once('exit', restoreTerminalSize);
 
 process.once('SIGINT', () => void shutdown());
 process.once('SIGTERM', () => void shutdown());

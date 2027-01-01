@@ -1,8 +1,20 @@
 import os from 'node:os';
 import { prisma } from '../lib/prisma.js';
+import { getRedisConnection } from '../lib/redis.js';
 import { riotRequestQueue } from '../lib/riot/request-queue.js';
 import { telemetry } from '../lib/telemetry.js';
 import { getBotClient } from '../lib/bot.js';
+
+export interface ConnectionCheck {
+	state: 'checking' | 'connecting' | 'connected' | 'disconnected';
+	latencyMs: number | null;
+}
+
+export interface InfrastructureStatus {
+	database: ConnectionCheck;
+	redis: ConnectionCheck;
+	checkedAt: number;
+}
 
 export interface OverviewData {
 	accounts: number;
@@ -44,6 +56,47 @@ export interface GuildRow {
 
 let previousCpuSample: { idle: number; total: number } | null = null;
 
+async function measureConnection(check: () => Promise<unknown>): Promise<ConnectionCheck> {
+	const startedAt = Date.now();
+	let timeout: NodeJS.Timeout | undefined;
+
+	try {
+		await Promise.race([
+			check(),
+			new Promise<never>((_resolve, reject) => {
+				timeout = setTimeout(() => reject(new Error('Connection check timed out.')), 2_500);
+			})
+		]);
+		return { state: 'connected', latencyMs: Date.now() - startedAt };
+	} catch {
+		return { state: 'disconnected', latencyMs: null };
+	} finally {
+		if (timeout) clearTimeout(timeout);
+	}
+}
+
+export async function loadInfrastructureStatus(): Promise<InfrastructureStatus> {
+	const [database, redis] = await Promise.all([
+		measureConnection(() => prisma.execute(prisma.raw.sql`SELECT 1`.affectedCount().build())),
+		(async (): Promise<ConnectionCheck> => {
+			try {
+				const connection = getRedisConnection();
+				if (connection.status !== 'ready') {
+					const connecting = connection.status === 'connecting' || connection.status === 'connect' || connection.status === 'wait';
+					return { state: connecting ? 'connecting' : 'disconnected', latencyMs: null };
+				}
+				return await measureConnection(async () => {
+					if ((await connection.ping()) !== 'PONG') throw new Error('Redis did not return PONG.');
+				});
+			} catch {
+				return { state: 'disconnected', latencyMs: null };
+			}
+		})()
+	]);
+
+	return { database, redis, checkedAt: Date.now() };
+}
+
 function sampleCpuUsage(): number | null {
 	const cpus = os.cpus();
 	if (!cpus.length) return null;
@@ -63,18 +116,18 @@ function sampleCpuUsage(): number | null {
 export async function loadOverview(): Promise<OverviewData> {
 	const client = getBotClient();
 	const [accounts, pendingVerifications, matches, participants] = await Promise.all([
-		prisma.riotAccount.count(),
-		prisma.verificationChallenge.count(),
-		prisma.matchRecord.count(),
-		prisma.matchParticipant.count()
+		prisma.orm.public.RiotAccount.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.VerificationChallenge.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.MatchRecord.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.MatchParticipant.aggregate((aggregate) => ({ count: aggregate.count() }))
 	]);
 	const memory = process.memoryUsage();
 	return {
-		accounts,
+		accounts: accounts.count,
 		guilds: client?.guilds.cache.size ?? 0,
-		pendingVerifications,
-		matches,
-		participants,
+		pendingVerifications: pendingVerifications.count,
+		matches: matches.count,
+		participants: participants.count,
 		commands: telemetry.getCommandCount(),
 		ping: client?.ws.ping ?? -1,
 		queue: riotRequestQueue.getSnapshot(),
@@ -86,24 +139,21 @@ export async function loadOverview(): Promise<OverviewData> {
 }
 
 export async function loadAccounts(): Promise<AccountRow[]> {
-	const accounts = await prisma.riotAccount.findMany({
-		orderBy: { linkedAt: 'desc' }
-	});
+	const accounts = await prisma.orm.public.RiotAccount.orderBy((account) => account.linkedAt.desc()).all();
 
 	if (!accounts.length) return [];
 
 	const puuids = accounts.map((account) => account.puuid);
 
 	const [snapshots, matchCounts] = await Promise.all([
-		prisma.rankSnapshot.findMany({
-			where: { puuid: { in: puuids } },
-			orderBy: { createdAt: 'desc' }
-		}),
-		prisma.matchParticipant.groupBy({
-			by: ['puuid'],
-			where: { puuid: { in: puuids } },
-			_count: { _all: true }
-		})
+		prisma.orm.public.RankSnapshot
+			.where((snapshot) => snapshot.puuid.in(puuids))
+			.orderBy((snapshot) => snapshot.createdAt.desc())
+			.all(),
+		prisma.orm.public.MatchParticipant
+			.where((participant) => participant.puuid.in(puuids))
+			.groupBy('puuid')
+			.aggregate((aggregate) => ({ count: aggregate.count() }))
 	]);
 
 	const latest = new Map<string, { SOLO?: string; FLEX?: string }>();
@@ -123,7 +173,7 @@ export async function loadAccounts(): Promise<AccountRow[]> {
 	}
 
 	const matchesByPuuid = new Map(
-		matchCounts.map((entry) => [entry.puuid, entry._count._all])
+		matchCounts.map((entry) => [entry.puuid, entry.count])
 	);
 
 	return accounts.map((account) => ({
@@ -144,8 +194,8 @@ export async function loadGuilds(): Promise<GuildRow[]> {
 	const client = getBotClient();
 	if (!client) return [];
 	const [verifiedAccounts, configuredGuilds] = await Promise.all([
-		prisma.riotAccount.findMany({ select: { discordId: true } }),
-		prisma.guild.findMany({ select: { id: true } })
+		prisma.orm.public.RiotAccount.select('discordId').all(),
+		prisma.orm.public.Guild.select('id').all()
 	]);
 	const verifiedIds = new Set(verifiedAccounts.map((account) => account.discordId));
 	const configuredIds = new Set(configuredGuilds.map((guild) => guild.id));
@@ -165,9 +215,9 @@ export async function fetchGuildMemberStats(guildId: string): Promise<GuildRow |
 	const guild = client?.guilds.cache.get(guildId);
 	if (!guild) return null;
 	await guild.members.fetch();
-	const verifiedAccounts = await prisma.riotAccount.findMany({ select: { discordId: true } });
+	const verifiedAccounts = await prisma.orm.public.RiotAccount.select('discordId').all();
 	const verifiedIds = new Set(verifiedAccounts.map((account) => account.discordId));
-	const configured = await prisma.guild.findUnique({ where: { id: guildId }, select: { id: true } });
+	const configured = await prisma.orm.public.Guild.select('id').first({ id: guildId });
 	return {
 		id: guild.id,
 		name: guild.name,
@@ -181,16 +231,25 @@ export async function fetchGuildMemberStats(guildId: string): Promise<GuildRow |
 
 export async function loadDatabaseStats(): Promise<Record<string, number>> {
 	const [accounts, ranks, matches, participants, challenges, guilds, masteries, reports] = await Promise.all([
-		prisma.riotAccount.count(),
-		prisma.rankSnapshot.count(),
-		prisma.matchRecord.count(),
-		prisma.matchParticipant.count(),
-		prisma.verificationChallenge.count(),
-		prisma.guild.count(),
-		prisma.championMastery.count(),
-		prisma.errorReport.count()
+		prisma.orm.public.RiotAccount.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.RankSnapshot.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.MatchRecord.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.MatchParticipant.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.VerificationChallenge.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.Guild.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.ChampionMastery.aggregate((aggregate) => ({ count: aggregate.count() })),
+		prisma.orm.public.ErrorReport.aggregate((aggregate) => ({ count: aggregate.count() }))
 	]);
-	return { accounts, ranks, matches, participants, challenges, guilds, masteries, reports };
+	return {
+		accounts: accounts.count,
+		ranks: ranks.count,
+		matches: matches.count,
+		participants: participants.count,
+		challenges: challenges.count,
+		guilds: guilds.count,
+		masteries: masteries.count,
+		reports: reports.count
+	};
 }
 
 export function getRuntimeSettings(): Array<{ name: string; value: string }> {

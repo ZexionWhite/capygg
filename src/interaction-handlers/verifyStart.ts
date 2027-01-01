@@ -16,7 +16,7 @@ export class VerifyStartHandler extends InteractionHandler {
 
 	public override async run(interaction: ButtonInteraction) {
 		try {
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (account) {
 				const { guild } = interaction;
 				if (!guild) return interaction.reply(ephemeralV2(buildAlreadyLinkedMessage(account.gameName, account.tagLine, account.region)));
@@ -35,9 +35,7 @@ export class VerifyStartHandler extends InteractionHandler {
 				return interaction.editReply(v2(buildAlreadyLinkedMessage(account.gameName, account.tagLine, account.region, { rolesApplied })));
 			}
 
-			const inProgress = await this.container.prisma.verificationChallenge.findFirst({
-				where: { discordId: interaction.user.id, startedAt: { not: null } }
-			});
+			const inProgress = await this.container.prisma.orm.public.VerificationChallenge.where({ discordId: interaction.user.id }).where((challenge) => challenge.startedAt.isNotNull()).first();
 			if (inProgress) return interaction.reply(ephemeralV2(buildVerificationInProgressMessage(inProgress.id)));
 
 			const riotId = new TextInputBuilder()

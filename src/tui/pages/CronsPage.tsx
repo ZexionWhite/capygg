@@ -10,9 +10,11 @@ interface CronsPageProps {
 	visibleCrons: CronJobSnapshot[];
 	selectedIndex: number;
 	maxCronRows: number;
+	compact: boolean;
+	contentWidth: number;
 }
 
-export function CronsPage({ visibleCrons, selectedIndex, maxCronRows }: CronsPageProps) {
+export function CronsPage({ visibleCrons, selectedIndex, maxCronRows, compact, contentWidth }: CronsPageProps) {
 	const start = windowStart(visibleCrons.length, selectedIndex, maxCronRows);
 	const jobsToRender = visibleCrons.slice(start, start + maxCronRows);
 
@@ -24,7 +26,7 @@ export function CronsPage({ visibleCrons, selectedIndex, maxCronRows }: CronsPag
 	return (
 		<Panel title={`Schedulers · ${visibleCrons.length} jobs`}>
 			<Box flexDirection="row" marginBottom={1}>
-				<Text color={C.muted}>↑↓ select · E execute selected job · / search</Text>
+				<Text color={C.muted}>{short(compact ? '↑↓ select · E run · / search' : '↑↓ select · E execute selected job · / search', contentWidth - 4)}</Text>
 			</Box>
 
 			{groupedJobs.map(({ category, jobs }) => (
@@ -36,6 +38,13 @@ export function CronsPage({ visibleCrons, selectedIndex, maxCronRows }: CronsPag
 					{jobs.map((job) => {
 						const index = visibleCrons.indexOf(job);
 						const presentation = getCronPresentation(job.name);
+						const scheduleSummary = job.managed
+							? compact
+								? 'BullMQ'
+								: 'Durable BullMQ schedule · worker concurrency 1'
+							: compact
+								? `Runs ${job.runCount} · Fail ${job.failureCount}`
+								: `Runs: ${job.runCount} · Failures: ${job.failureCount} · Last: ${formatTime(job.lastRunAt)} · Next: ${formatTime(job.nextRunAt)}`;
 
 						return (
 							<Box
@@ -50,24 +59,22 @@ export function CronsPage({ visibleCrons, selectedIndex, maxCronRows }: CronsPag
 										{presentation.title}
 									</Text>
 
-									<Text color={job.running ? C.yellow : job.lastStatus === 'failed' ? C.red : C.green}>
+									<Text color={job.running ? C.yellow : job.lastStatus === 'failed' ? C.red : job.managed ? C.cyan : C.green}>
 										{job.running ? 'RUNNING' : job.lastStatus.toUpperCase()}
 									</Text>
 								</Box>
 
-								<Text color={C.muted}>{presentation.description}</Text>
+								{!compact && <Text color={C.muted}>{short(presentation.description, contentWidth - 8)}</Text>}
 
 								<Text color={C.muted}>
-									{humanizeCronExpression(job.expression)}
-									{job.timezone ? ` · ${job.timezone}` : ''}
-									{' · '}Runs: {job.runCount}
-									{' · '}Failures: {job.failureCount}
-									{' · '}Last: {formatTime(job.lastRunAt)}
-									{' · '}Next: {formatTime(job.nextRunAt)}
+									{short(
+										`${humanizeCronExpression(job.expression)}${job.timezone ? ` · ${job.timezone}` : ''} · ${scheduleSummary}`,
+										Math.max(12, contentWidth - 8)
+									)}
 								</Text>
 
 								{job.lastSummary !== null && job.lastSummary !== '' && (
-									<Text color={C.muted}>Result: {short(job.lastSummary, 100)}</Text>
+									<Text color={C.muted}>Result: {short(job.lastSummary, Math.max(12, Math.min(compact ? 48 : 100, contentWidth - 14)))}</Text>
 								)}
 							</Box>
 						);

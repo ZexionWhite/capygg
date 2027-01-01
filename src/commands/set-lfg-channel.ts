@@ -41,8 +41,7 @@ export class SetLfgChannelCommand extends Command {
 				return interaction.editReply(noticeMessage('error', `Para publicar ahí necesito permiso para ${missing.join(' y ')}.`));
 			}
 
-			await this.container.prisma.guild.upsert({
-				where: { id: guild.id },
+			await this.container.prisma.orm.public.Guild.upsert({
 				create: { id: guild.id, lfgChannelId: channel.id },
 				update: { lfgChannelId: channel.id }
 			});

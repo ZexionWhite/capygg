@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import { getBotClient } from '../../lib/bot.js';
 import type { AccountRow } from '../data.js';
-import { fitColumn, windowStart, type AccountColumnWidths } from '../format.js';
+import { fitColumn, short, windowStart, type AccountColumnWidths } from '../format.js';
 import { Panel } from '../components/Panel.js';
 import { C } from '../theme.js';
 
@@ -11,15 +11,16 @@ interface AccountsPageProps {
 	accountColumnWidths: AccountColumnWidths;
 	selectedIndex: number;
 	maxListRows: number;
+	contentWidth: number;
 	accountDetail?: AccountRow | null;
 	accountAction?: 'unlink' | 'forceSync' | 'forceRoles' | 'forceMastery' | 'deleteData' | null;
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+function DetailRow({ label, value, width }: { label: string; value: string; width: number }) {
 	return (
 		<Box flexDirection="row" marginBottom={0}>
 			<Text color={C.muted}>{label.padEnd(18)}</Text>
-			<Text color={C.text}>{value}</Text>
+			<Text color={C.text}>{short(value, Math.max(1, width - 18))}</Text>
 		</Box>
 	);
 }
@@ -30,40 +31,32 @@ export function AccountsPage({
 	accountColumnWidths, 
 	selectedIndex, 
 	maxListRows,
+	contentWidth,
 	accountDetail,
 	accountAction
 }: AccountsPageProps) {
 	// If an account is selected for detail view, show detail panel
 	if (accountDetail) {
-		const discordIdLabel = 'Discord ID:'.padEnd(18);
-		const riotIdLabel = 'Riot ID:'.padEnd(18);
-		const puuidLabel = 'PUUID:'.padEnd(18);
-		const regionLabel = 'Region:'.padEnd(18);
-		const linkedAtLabel = 'Linked At:'.padEnd(18);
-		const soloRankLabel = 'Solo Rank:'.padEnd(18);
-		const flexRankLabel = 'Flex Rank:'.padEnd(18);
-		const levelLabel = 'Summoner Level:'.padEnd(18);
-		const matchesLabel = 'Total Matches:'.padEnd(18);
-
 		const riotIdStr = accountDetail.gameName + '#' + accountDetail.tagLine;
+		const detailWidth = Math.max(20, contentWidth - 4);
 
 		return (
-			<Panel title={usersOnly ? 'Discord User Detail · ' + riotIdStr : 'LoL Account Detail · ' + riotIdStr}>
+			<Panel title={short(usersOnly ? 'Discord User Detail · ' + riotIdStr : 'LoL Account Detail · ' + riotIdStr, detailWidth)}>
 				<Box marginBottom={1} flexDirection="row">
 					<Text color={C.cyan} bold>ACCOUNT DETAIL</Text>
 					{accountAction && <Text color={C.cyan} bold> [' + accountAction.toUpperCase() + '] </Text>}
 				</Box>
 
 				<Box flexDirection="column">
-					<DetailRow label={discordIdLabel} value={accountDetail.discordId} />
-					<DetailRow label={riotIdLabel} value={accountDetail.gameName + '#' + accountDetail.tagLine} />
-					<DetailRow label={puuidLabel} value={accountDetail.puuid} />
-					<DetailRow label={regionLabel} value={accountDetail.region} />
-					<DetailRow label={linkedAtLabel} value={accountDetail.linkedAt.toISOString().split('T')[0]} />
-					<DetailRow label={soloRankLabel} value={accountDetail.soloRank} />
-					<DetailRow label={flexRankLabel} value={accountDetail.flexRank} />
-					<DetailRow label={levelLabel} value={accountDetail.level?.toString() ?? '\u2014'} />
-					<DetailRow label={matchesLabel} value={accountDetail.matchCount.toLocaleString('en-US')} />
+					<DetailRow label="Discord ID:" value={accountDetail.discordId} width={detailWidth} />
+					<DetailRow label="Riot ID:" value={riotIdStr} width={detailWidth} />
+					<DetailRow label="PUUID:" value={accountDetail.puuid} width={detailWidth} />
+					<DetailRow label="Region:" value={accountDetail.region} width={detailWidth} />
+					<DetailRow label="Linked At:" value={accountDetail.linkedAt.toISOString().split('T')[0]} width={detailWidth} />
+					<DetailRow label="Solo Rank:" value={accountDetail.soloRank} width={detailWidth} />
+					<DetailRow label="Flex Rank:" value={accountDetail.flexRank} width={detailWidth} />
+					<DetailRow label="Summoner Level:" value={accountDetail.level?.toString() ?? '\u2014'} width={detailWidth} />
+					<DetailRow label="Total Matches:" value={accountDetail.matchCount.toLocaleString('en-US')} width={detailWidth} />
 				</Box>
 
 				<Box marginTop={1} flexDirection="row">
@@ -77,7 +70,7 @@ export function AccountsPage({
 				</Box>
 
 				<Box marginTop={1}>
-					<Text color={C.muted}>Press key to execute action, Esc to return to list.</Text>
+					<Text color={C.muted}>{short('Press key to execute action, Esc to return to list.', detailWidth)}</Text>
 				</Box>
 			</Panel>
 		);
@@ -88,7 +81,7 @@ export function AccountsPage({
 	const columns = accountColumnWidths;
 
 	return (
-		<Panel title={usersOnly ? 'Discord users · ' + visibleAccounts.length : 'LoL accounts · ' + visibleAccounts.length}>
+		<Panel title={short(usersOnly ? 'Discord users · ' + visibleAccounts.length : 'LoL accounts · ' + visibleAccounts.length, Math.max(20, contentWidth - 4))}>
 			<Box flexDirection="row" marginBottom={1}>
 				<Text color={C.muted}>↑↓ select · Enter detail · / search · R refresh</Text>
 			</Box>
@@ -138,9 +131,9 @@ export function AccountsPage({
 
 			<Box marginTop={1}>
 				<Text color={C.muted}>
-					{usersOnly
+					{short(usersOnly
 						? 'The current schema has no standalone User model; this view lists Discord IDs with a linked RiotAccount.'
-						: 'RiotAccount.discordId is required and unique, so orphaned/unlinked tracked accounts cannot currently exist in this schema.'}
+						: 'RiotAccount.discordId is required and unique, so orphaned/unlinked tracked accounts cannot currently exist in this schema.', Math.max(1, contentWidth - 4))}
 				</Text>
 			</Box>
 		</Panel>

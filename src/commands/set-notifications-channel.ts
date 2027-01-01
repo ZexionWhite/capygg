@@ -36,7 +36,7 @@ export class SetNotificationsChannelCommand extends Command {
 			const channel = interaction.options.getChannel('canal');
 
 			if (!channel) {
-				await this.container.prisma.guild.upsert({ where: { id: guild.id }, create: { id: guild.id }, update: { notificationsChannelId: null } });
+				await this.container.prisma.orm.public.Guild.upsert({ create: { id: guild.id }, update: { notificationsChannelId: null } });
 				return interaction.editReply(noticeMessage('success', 'Listo, no voy a publicar más avisos. Para volver a activarlos, elegí un canal con `/set-notifications-channel`.', 'Avisos desactivados'));
 			}
 
@@ -49,8 +49,7 @@ export class SetNotificationsChannelCommand extends Command {
 				return interaction.editReply(noticeMessage('error', `Para publicar ahí necesito permiso para ${missing.join(' y ')}.`));
 			}
 
-			await this.container.prisma.guild.upsert({
-				where: { id: guild.id },
+			await this.container.prisma.orm.public.Guild.upsert({
 				create: { id: guild.id, notificationsChannelId: channel.id },
 				update: { notificationsChannelId: channel.id }
 			});

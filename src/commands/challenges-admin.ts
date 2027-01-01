@@ -32,7 +32,7 @@ export class ChallengesAdminCommand extends Command {
 			const { guild } = interaction;
 			if (!guild) return interaction.editReply(noticeMessage('error', 'Este comando se usa dentro de un servidor.'));
 
-			const config = await this.container.prisma.challengeConfig.findUnique({ where: { guildId: guild.id } });
+			const config = await this.container.prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).first();
 			if (!config?.channelId) {
 				return interaction.editReply(noticeMessage('info', 'Todavía no hay challenges configurados. Elegí el canal con `/set-challenges-channel`.', 'Falta configurar el canal'));
 			}
@@ -51,12 +51,14 @@ export class ChallengesAdminCommand extends Command {
 					return interaction.editReply(noticeMessage('info', lines.join('\n'), 'Challenges'));
 				}
 				case 'activar': {
-					await this.container.prisma.challengeConfig.update({ where: { guildId: guild.id }, data: { enabled: true } });
+					const updated = await this.container.prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).updateFirst({ enabled: true });
+					if (!updated) throw new Error('Challenge configuration disappeared before it could be updated.');
 					await refreshGuildChallenges(guild, { force: true });
 					return interaction.editReply(noticeMessage('success', 'Los challenges vuelven a estar activos y las imágenes ya se actualizaron.', 'Challenges activados'));
 				}
 				case 'desactivar': {
-					await this.container.prisma.challengeConfig.update({ where: { guildId: guild.id }, data: { enabled: false } });
+					const updated = await this.container.prisma.orm.public.ChallengeConfig.where({ guildId: guild.id }).updateFirst({ enabled: false });
+					if (!updated) throw new Error('Challenge configuration disappeared before it could be updated.');
 					return interaction.editReply(noticeMessage('success', 'Los challenges quedan en pausa: las imágenes no se actualizan y `/challenges` no responde. El avance ya guardado se conserva.', 'Challenges pausados'));
 				}
 				case 'actualizar': {

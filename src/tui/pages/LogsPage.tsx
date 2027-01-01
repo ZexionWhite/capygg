@@ -14,13 +14,16 @@ interface LogsPageProps {
 	filteredLogs: LogEvent[];
 	filterText: string;
 	maxListRows: number;
+	contentWidth: number;
 	selectedIndex: number;
 	expandedLogIndex: number | null;
 }
 
-function typeBadge(type: LogEvent['type']) {
-	const label = EVENT_TYPE_LABELS[type];
-	const color = EVENT_TYPE_COLORS[type];
+function typeBadge(event: LogEvent) {
+	const label = event.type === 'APP_LOG' ? event.level.toUpperCase() : EVENT_TYPE_LABELS[event.type];
+	const color = event.type === 'APP_LOG'
+		? event.level === 'error' || event.level === 'fatal' ? C.red : event.level === 'warn' ? C.yellow : EVENT_TYPE_COLORS[event.type]
+		: EVENT_TYPE_COLORS[event.type];
 	return <Text color={color} bold> {label.padEnd(7)} </Text>;
 }
 
@@ -38,12 +41,21 @@ export function LogsPage({
 	filteredLogs,
 	filterText,
 	maxListRows,
+	contentWidth,
 	selectedIndex,
 	expandedLogIndex
 }: LogsPageProps) {
-	const visibleStart = Math.max(0, filteredLogs.length - maxListRows - selectedIndex);
-	const visibleEnd = Math.max(0, filteredLogs.length - maxListRows - selectedIndex) + maxListRows;
+	const expandedEvent = expandedLogIndex === selectedIndex ? filteredLogs[selectedIndex] : undefined;
+	const detailCapacity = expandedEvent ? Math.max(1, maxListRows - 2) : 0;
+	const visibleCapacity = Math.max(1, maxListRows - detailCapacity - (expandedEvent ? 1 : 0));
+	const visibleStart = Math.min(
+		Math.max(0, selectedIndex - visibleCapacity + 1),
+		Math.max(0, filteredLogs.length - visibleCapacity)
+	);
+	const visibleEnd = Math.min(filteredLogs.length, visibleStart + visibleCapacity);
 	const visibleLogs = filteredLogs.slice(visibleStart, visibleEnd);
+	const detailLines = expandedEvent ? eventDetails(expandedEvent).slice(0, detailCapacity) : [];
+	const detailWidth = Math.max(20, contentWidth - 8);
 
 	const filterParts: string[] = [];
 	if (logFilter !== 'all') filterParts.push(`level=${logFilter}`);
@@ -52,44 +64,46 @@ export function LogsPage({
 	if (logUserFilter !== 'all') filterParts.push(`user=${short(logUserFilter, 12)}`);
 	if (logTimeFilter !== 'all') filterParts.push(`time=${logTimeFilter}`);
 	const filterDisplay = filterParts.length ? filterParts.join(' · ') : 'none';
+	const helpText = contentWidth < 100
+		? 'F level · T type · G/U guild/user · Y time · Space detail · C reset'
+		: 'F level · T type · G guild · U user · Y time · Space expand · X save · ⇧E export · C clear filters';
 
 	return (
-		<Panel title={`Logs · ${filteredLogs.length} events · filters: ${filterDisplay}`}>
+		<Panel title={short(`Logs · ${filteredLogs.length} events · filters: ${filterDisplay}`, Math.max(20, contentWidth - 4))}>
 			<Box flexDirection="row" marginBottom={1}>
 				<Text color={C.muted}>Text: </Text>
 				<Text color={C.cyan}>{filterText || 'none'}</Text>
-				<Text color={C.muted}> · F level · T type · G guild · U user · Y time · Space expand · X copy · ⇧E export · C clear</Text>
+				<Text color={C.muted}> · {helpText}</Text>
 			</Box>
 
 			{visibleLogs.map((event, idx) => {
 				const absoluteIndex = visibleStart + idx;
 				const isSelected = absoluteIndex === selectedIndex;
-				const isExpanded = expandedLogIndex === absoluteIndex;
 
 				const bg = isSelected ? C.border : 'transparent';
 				const prefix = isSelected ? '▸ ' : '  ';
 
 				return (
-					<Box key={event.timestamp} flexDirection="column" backgroundColor={bg}>
+					<Box key={`${event.timestamp}-${absoluteIndex}`} flexDirection="column" backgroundColor={bg}>
 						<Box flexDirection="row">
 							<Text color={isSelected ? C.cyan : C.muted}>{prefix}{formatTimestamp(event.timestamp)} </Text>
-							{typeBadge(event.type)}
-							<Text color={C.muted}> {short(eventSummary(event), Math.max(20, (process.stdout.columns ?? 120) - 50))}</Text>
+							{typeBadge(event)}
+							<Text color={C.muted}> {short(eventSummary(event), Math.max(12, contentWidth - 28))}</Text>
 						</Box>
-
-						{isExpanded && (
-							<Box marginLeft={2} marginTop={1} marginBottom={1} flexDirection="column">
-								{eventDetails(event).map((line, i) => (
-									<Box key={i} flexDirection="row" marginLeft={2}>
-										<Text color={C.muted}>│ </Text>
-										<Text color={C.text}>{line}</Text>
-									</Box>
-								))}
-							</Box>
-						)}
 					</Box>
 				);
 			})}
+
+			{expandedEvent && detailLines.length > 0 && (
+				<Box marginLeft={2} marginTop={1} flexDirection="column">
+					{detailLines.map((line, i) => (
+						<Box key={i} flexDirection="row">
+							<Text color={C.muted}>│ </Text>
+							<Text color={C.text}>{short(line, detailWidth)}</Text>
+						</Box>
+					))}
+				</Box>
+			)}
 
 			{filteredLogs.length === 0 && <Box marginTop={1}><Text color={C.muted}>No logs match the current filters.</Text></Box>}
 		</Panel>

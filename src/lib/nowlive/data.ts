@@ -1,6 +1,7 @@
 import { container } from '@sapphire/framework';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
 import type { Guild } from 'discord.js';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Models } from '../../prisma/contract.js';
 import { QUEUES } from '../constants.js';
 import { championDisplayNames, championKeysById, championTagsById } from '../ddragon.js';
 import { createLogger } from '../logger.js';
@@ -34,6 +35,8 @@ const RANK_TTL_MS = 20 * 60_000;
 const RANK_BUDGET_MS = 8_000;
 /** Con menos jugadores con rango que esto no se muestra un promedio (no diría nada). */
 const MIN_PLAYERS_FOR_AVERAGE = 3;
+
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 const cache = new Map<string, { at: number; game: RiotActiveGame | null }>();
 const rankCache = new Map<string, { at: number; rank: LiveRank | null }>();
@@ -241,8 +244,8 @@ export async function loadNowLive(guild: Guild, onlyDiscordId?: string): Promise
 	if (!onlyDiscordId && guild.members.cache.size < guild.memberCount) await guild.members.fetch();
 
 	const linked: RiotAccount[] = onlyDiscordId
-		? await prisma.riotAccount.findMany({ where: { discordId: onlyDiscordId } })
-		: (await prisma.riotAccount.findMany()).filter((account) => guild.members.cache.has(account.discordId));
+		? await prisma.orm.public.RiotAccount.where({ discordId: onlyDiscordId }).all()
+		: (await prisma.orm.public.RiotAccount.all()).filter((account) => guild.members.cache.has(account.discordId));
 
 	if (linked.length === 0) return { totalAccounts: 0, unchecked: 0, data: null };
 
@@ -300,7 +303,7 @@ async function addCompanions(guild: Guild, groups: readonly GameGroup[]): Promis
 	for (const group of groups) for (const participant of group.game.participants) if (participant.puuid) puuids.add(participant.puuid);
 	if (puuids.size === 0) return;
 
-	const accounts = await container.prisma.riotAccount.findMany({ where: { puuid: { in: [...puuids] } } });
+	const accounts = await container.prisma.orm.public.RiotAccount.where((account) => account.puuid.in([...puuids])).all();
 
 	for (const account of accounts) {
 		const member = guild.members.cache.get(account.discordId) ?? (await guild.members.fetch(account.discordId).catch(() => null));
@@ -323,7 +326,10 @@ async function buildCards(guild: Guild, groups: readonly GameGroup[], onlyDiscor
 
 	// Datos de apoyo: nombres e íconos de campeones, clases (para estimar líneas) y el elo que el bot ya tenía guardado.
 	const [snapshots, keys, names, tags, championCounts, playerCounts] = await Promise.all([
-		prisma.rankSnapshot.findMany({ where: { queue: { in: [QUEUES.SOLO, QUEUES.FLEX] }, puuid: { in: [...allPuuids] } } }),
+		prisma.orm.public.RankSnapshot
+			.where((snapshot) => snapshot.queue.in([QUEUES.SOLO, QUEUES.FLEX]))
+			.where((snapshot) => snapshot.puuid.in([...allPuuids]))
+			.all(),
 		championKeysById(version),
 		championDisplayNames(version),
 		championTagsById(version),
@@ -332,7 +338,7 @@ async function buildCards(guild: Guild, groups: readonly GameGroup[], onlyDiscor
 	]);
 
 	const stored = new Map<string, LiveRank | null>();
-	for (const snapshot of snapshots as Array<{ puuid: string; queue: string; tier: string; division: string; lp: number }>) {
+	for (const snapshot of snapshots) {
 		stored.set(rankKey(snapshot.puuid, snapshot.queue), snapshot.tier === 'UNRANKED' ? null : { tier: snapshot.tier, division: snapshot.division, lp: snapshot.lp });
 	}
 

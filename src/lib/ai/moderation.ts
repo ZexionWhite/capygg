@@ -503,19 +503,15 @@ export async function executeModeration(id: string, userId: string, guild: Guild
 	pending.delete(id);
 
 	const record = (targetId: string, status: string, detail?: string) =>
-		container.prisma.aiModeration
-			.create({
-				data: {
-					guildId: entry.guildId,
-					executorId: entry.executorId,
-					targetId,
-					action: entry.action,
-					detail: detail ?? null,
-					reason: entry.reason,
-					status
-				}
-			})
-			.catch((error: unknown) => container.logger.warn('No pude registrar la acción de moderación.', error));
+		container.prisma.orm.public.AiModeration.create({
+			guildId: entry.guildId,
+			executorId: entry.executorId,
+			targetId,
+			action: entry.action,
+			detail: detail ?? null,
+			reason: entry.reason,
+			status
+		}).catch((error: unknown) => container.logger.warn('No pude registrar la acción de moderación.', error));
 
 	const targets: Array<{ id: string; name: string; member: GuildMember }> = [];
 	for (const target of entry.targets) {

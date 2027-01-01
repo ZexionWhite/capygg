@@ -1,4 +1,5 @@
 import { container } from '@sapphire/framework';
+import { or } from '@prisma/orm-postgres/orm-client';
 import { addAlias, isValidFact, setFact, type FactKey, type MemberRef } from './identity.js';
 import { normalizeText } from './lol-data.js';
 
@@ -46,13 +47,23 @@ export function relax(relation: RelationState, now: Date): RelationState {
 const blank = (now: Date): RelationState => ({ familiarity: 0, affinity: 0, trust: 0, rivalry: 0, tension: 0, interactions: 0, lastInteractionAt: now });
 
 export async function readRelation(guildId: string, discordId: string, now = new Date()): Promise<RelationState | null> {
-	const row = await container.prisma.userRelation.findUnique({ where: { guildId_discordId: { guildId, discordId } } });
-	return row ? relax(row as RelationState, now) : null;
+	const row = await container.prisma.orm.public.UserRelation.where({ guildId, discordId })
+		.select('familiarity', 'affinity', 'trust', 'rivalry', 'tension', 'interactions', 'lastInteractionAt')
+		.first();
+	return row ? relax(row, now) : null;
 }
 
 async function writeRelation(guildId: string, discordId: string, state: RelationState): Promise<void> {
-	const data = { familiarity: state.familiarity, affinity: state.affinity, trust: state.trust, rivalry: state.rivalry, tension: state.tension, interactions: state.interactions, lastInteractionAt: state.lastInteractionAt };
-	await container.prisma.userRelation.upsert({ where: { guildId_discordId: { guildId, discordId } }, create: { guildId, discordId, ...data }, update: data });
+	const data = {
+		familiarity: state.familiarity,
+		affinity: state.affinity,
+		trust: state.trust,
+		rivalry: state.rivalry,
+		tension: state.tension,
+		interactions: state.interactions,
+		lastInteractionAt: state.lastInteractionAt
+	};
+	await container.prisma.orm.public.UserRelation.upsert({ create: { guildId, discordId, ...data }, update: data });
 }
 
 /** Cada charla suma trato: se van conociendo de a poco, y el resto de las dimensiones se relaja con el tiempo. */
@@ -91,12 +102,12 @@ export interface MomentView {
 
 /** Momentos que se pueden usar en este canal: los públicos, y los privados solo si se está en el canal donde nacieron. */
 export async function getMoments(guildId: string, discordId: string, channelId: string, limit = 5): Promise<MomentView[]> {
-	return container.prisma.userMoment.findMany({
-		where: { guildId, discordId, OR: [{ isPrivate: false }, { channelId }] },
-		orderBy: [{ importance: 'desc' }, { createdAt: 'desc' }],
-		take: limit,
-		select: { text: true, kind: true, createdAt: true }
-	});
+	return container.prisma.orm.public.UserMoment.where({ guildId, discordId })
+		.where((moment) => or(moment.isPrivate.eq(false), moment.channelId.eq(channelId)))
+		.orderBy([(moment) => moment.importance.desc(), (moment) => moment.createdAt.desc()])
+		.limit(limit)
+		.select('text', 'kind', 'createdAt')
+		.all();
 }
 
 export function describeMoments(moments: readonly MomentView[], now = new Date()): string[] {
@@ -129,17 +140,26 @@ async function addMoment(ctx: MemoryContext, person: MemberRef, rawText: string,
 	const importance = clamp(Math.round(number(rawImportance)) || 1, 1, 3);
 	const { prisma } = container;
 
-	await prisma.userMoment.create({ data: { guildId: ctx.guildId, discordId: person.id, channelId: ctx.channelId, isPrivate: ctx.channelPrivate, kind, text, importance } });
+	await prisma.orm.public.UserMoment.create({
+		guildId: ctx.guildId,
+		discordId: person.id,
+		channelId: ctx.channelId,
+		isPrivate: ctx.channelPrivate,
+		kind,
+		text,
+		importance
+	});
 
-	const total = await prisma.userMoment.count({ where: { guildId: ctx.guildId, discordId: person.id } });
+	const { count: total } = await prisma.orm.public.UserMoment.where({ guildId: ctx.guildId, discordId: person.id }).aggregate((aggregate) => ({
+		count: aggregate.count()
+	}));
 	if (total > MOMENTS_PER_PERSON) {
-		const surplus: Array<{ id: number }> = await prisma.userMoment.findMany({
-			where: { guildId: ctx.guildId, discordId: person.id },
-			orderBy: [{ importance: 'asc' }, { createdAt: 'asc' }],
-			take: total - MOMENTS_PER_PERSON,
-			select: { id: true }
-		});
-		await prisma.userMoment.deleteMany({ where: { id: { in: surplus.map((row) => row.id) } } });
+		const surplus = await prisma.orm.public.UserMoment.where({ guildId: ctx.guildId, discordId: person.id })
+			.orderBy([(moment) => moment.importance.asc(), (moment) => moment.createdAt.asc()])
+			.limit(total - MOMENTS_PER_PERSON)
+			.select('id')
+			.all();
+		await prisma.orm.public.UserMoment.where((moment) => moment.id.in(surplus.map((row) => row.id))).deleteAll();
 	}
 	return true;
 }

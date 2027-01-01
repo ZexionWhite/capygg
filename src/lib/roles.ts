@@ -78,21 +78,19 @@ export async function migrateLegacyRoleKeys(): Promise<number> {
 	let processed = 0;
 
 	for (const [legacyKey, currentKey] of Object.entries(LEGACY_ROLE_KEYS)) {
-		const legacyRows = await container.prisma.guildRole.findMany({ where: { key: legacyKey } });
+		const legacyRows = await container.prisma.orm.public.GuildRole.where({ key: legacyKey }).all();
 
 		for (const row of legacyRows) {
-			const current = await container.prisma.guildRole.findUnique({
-				where: { guildId_key: { guildId: row.guildId, key: currentKey } }
-			});
+			const current = await container.prisma.orm.public.GuildRole.where({ guildId: row.guildId, key: currentKey }).first();
 
 			if (current) {
 				// Ya hay un rol registrado con la key nueva: gana ese y se descarta la fila vieja.
-				await container.prisma.guildRole.delete({ where: { id: row.id } });
+				await container.prisma.orm.public.GuildRole.where({ id: row.id }).deleteFirst();
 				logger.warn(
 					`${row.guildId}: ya existía "${currentKey}", se descartó la fila vieja "${legacyKey}" (el rol ${row.roleId} queda sin gestionar).`
 				);
 			} else {
-				await container.prisma.guildRole.update({ where: { id: row.id }, data: { key: currentKey } });
+				await container.prisma.orm.public.GuildRole.where({ id: row.id }).updateFirst({ key: currentKey });
 				logger.info(`${row.guildId}: key "${legacyKey}" migrada a "${currentKey}" (rol ${row.roleId} conservado).`);
 			}
 			processed++;
@@ -108,13 +106,13 @@ export async function migrateLegacyRoleKeys(): Promise<number> {
  * - Si no hay rol guardado o fue borrado en Discord, crea uno nuevo y guarda su ID (`created`).
  */
 export async function syncGuildRole(guild: Guild, definition: RoleDefinition): Promise<RoleSyncOutcome> {
-	const where = { guildId_key: { guildId: guild.id, key: definition.key } };
-	const stored = await container.prisma.guildRole.findUnique({ where });
+	const where = { guildId: guild.id, key: definition.key };
+	const stored = await container.prisma.orm.public.GuildRole.where(where).first();
 
 	if (stored) {
 		const existing = await fetchRole(guild, stored.roleId);
 		if (existing) {
-			if (stored.kind !== definition.kind) await container.prisma.guildRole.update({ where, data: { kind: definition.kind } });
+			if (stored.kind !== definition.kind) await container.prisma.orm.public.GuildRole.where(where).updateFirst({ kind: definition.kind });
 			return (await alignRole(existing, definition)) ? 'updated' : 'reused';
 		}
 	}
@@ -127,8 +125,7 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 		reason: `Initial ${definition.kind.toLowerCase()} role setup`
 	});
 
-	await container.prisma.guildRole.upsert({
-		where,
+	await container.prisma.orm.public.GuildRole.upsert({
 		create: { guildId: guild.id, key: definition.key, kind: definition.kind, roleId: role.id },
 		update: { kind: definition.kind, roleId: role.id }
 	});
@@ -170,9 +167,9 @@ export interface ManagedRoleRemoval {
  * Un rol que falla no corta el resto: se intenta con todos y los que no salieron quedan en `failed`.
  */
 export async function removeManagedPlayerRoles(guild: Guild, member: GuildMember): Promise<ManagedRoleRemoval> {
-	const storedRoles = await container.prisma.guildRole.findMany({
-		where: { guildId: guild.id, kind: { in: ['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION', 'FORMER'] } }
-	});
+	const storedRoles = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id })
+		.where((role) => role.kind.in(['ELO', 'REGION', 'LANE', 'QUEUE', 'SPECIAL', 'DISTINCTION', 'FORMER']))
+		.all();
 	const result: ManagedRoleRemoval = { removed: 0, failed: [] };
 
 	for (const stored of storedRoles) {
@@ -192,13 +189,11 @@ export async function removeManagedPlayerRoles(guild: Guild, member: GuildMember
 
 /** Aplica las colas elegidas por la persona (y su preferencia de pings de LFG) como roles. */
 export async function syncQueuePreferenceRoles(guild: Guild, discordId: string): Promise<void> {
-	const preference = await container.prisma.playerGuildPreference.findUnique({
-		where: { guildId_discordId: { guildId: guild.id, discordId } }
-	});
+	const preference = await container.prisma.orm.public.PlayerGuildPreference.where({ guildId: guild.id, discordId }).first();
 	if (!preference) return;
 
 	// Los roles de cola reciben el ping de /lfg: quien desactivó esos pings no los tiene.
-	const notifications = await container.prisma.userNotificationPreference.findUnique({ where: { discordId } });
+	const notifications = await container.prisma.orm.public.UserNotificationPreference.where({ discordId }).first();
 	const pings = notifications?.lfgPings ?? true;
 
 	const desired: Record<string, boolean> = {
@@ -211,7 +206,7 @@ export async function syncQueuePreferenceRoles(guild: Guild, discordId: string):
 	if (!member) return;
 
 	for (const [key, shouldHave] of Object.entries(desired)) {
-		const stored = await container.prisma.guildRole.findUnique({ where: { guildId_key: { guildId: guild.id, key } } });
+		const stored = await container.prisma.orm.public.GuildRole.where({ guildId: guild.id, key }).first();
 		if (!stored) continue;
 		const role = await fetchRole(guild, stored.roleId);
 		if (!role) continue;

@@ -56,16 +56,20 @@ export class DuoCommand extends Command {
 			const seekRole = (interaction.options.getString('busco') ?? 'ANY') as SeekRole;
 			const queue = (interaction.options.getString('cola') ?? 'SOLO') as DuoQueue;
 
-			const account = await this.container.prisma.riotAccount.findUnique({ where: { discordId: interaction.user.id } });
+			const account = await this.container.prisma.orm.public.RiotAccount.where({ discordId: interaction.user.id }).first();
 			if (!account || !isRegion(account.region)) {
 				return interaction.editReply(noticeMessage('warning', 'Para buscar dúo primero tenés que vincular tu cuenta desde el panel de verificación.', 'Verificá tu cuenta'));
 			}
 
 			// Un dúo cada tanto: así nadie recibe el mismo pedido varias veces seguidas.
-			const recent = await this.container.prisma.lfgPost.findFirst({
-				where: { guildId: guild.id, hostId: interaction.user.id, kind: 'DUO', createdAt: { gt: new Date(Date.now() - DUO_DM_COOLDOWN_MS) } },
-				orderBy: { createdAt: 'desc' }
-			});
+			const recent = await this.container.prisma.orm.public.LfgPost.where({
+				guildId: guild.id,
+				hostId: interaction.user.id,
+				kind: 'DUO'
+			})
+				.where((post) => post.createdAt.gt(new Date(Date.now() - DUO_DM_COOLDOWN_MS)))
+				.orderBy((post) => post.createdAt.desc())
+				.first();
 			if (recent) {
 				const again = new Date(recent.createdAt.getTime() + DUO_DM_COOLDOWN_MS);
 				return interaction.editReply(noticeMessage('info', `Ya buscaste dúo hace poco, así que dejá que la gente lo vea. Podés volver a buscar <t:${unixTime(again)}:R>.`, 'Esperá un momento'));

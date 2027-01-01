@@ -1,12 +1,18 @@
 import { container } from '@sapphire/framework';
 import type { Guild } from 'discord.js';
-import type { MatchParticipant, MatchRecord, RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
 import { normalizeLane, REMAKE_MAX_SECONDS, isArenaMatch } from '../profile/stats.js';
 import { COUNTABLE_QUEUE_IDS } from './catalog.js';
 import { loadFreeChampions } from './champions.js';
 import { assignPositions, evaluateChallenge, generateWeek } from './engine.js';
 import type { ChallengeMatch, ChallengeParams, ChallengeParticipant, EvalContext } from './types.js';
 import { weekRange } from './time.js';
+import { or } from '@prisma/orm-postgres/orm-client';
+
+type MatchParticipant = Scalars<Models.public_MatchParticipant>;
+type MatchRecord = Scalars<Models.public_MatchRecord>;
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 /** Una partida puede durar bastante: se busca desde unas horas antes del inicio de la semana. */
 const LOOKBACK_MS = 6 * 60 * 60 * 1_000;
@@ -54,26 +60,41 @@ export async function ensureWeek(guildId: string, now: Date = new Date()): Promi
 	const { prisma } = container;
 	const { start, end } = weekRange(now);
 
-	const existing = await prisma.challengeWeek.findUnique({ where: { guildId_weekStart: { guildId, weekStart: start } }, include: { challenges: true } });
+	const existing = await prisma.orm.public.ChallengeWeek.where({ guildId, weekStart: start }).include('challenges').first();
 	if (existing) return toWeek(existing);
 
-	const previous = await prisma.challengeWeek.findFirst({ where: { guildId, weekStart: { lt: start } }, orderBy: { weekStart: 'desc' }, include: { challenges: true } });
+	const previous = await prisma.orm.public.ChallengeWeek
+		.where((week) => week.guildId.eq(guildId))
+		.where((week) => week.weekStart.lt(start))
+		.orderBy((week) => week.weekStart.desc())
+		.include('challenges')
+		.first();
 	const specs = generateWeek({ previousTemplates: new Set(previous?.challenges.map((challenge) => challenge.template) ?? []), champions: await loadFreeChampions() });
 
 	try {
-		const created = await prisma.challengeWeek.create({
-			data: {
+		const created = await prisma.transaction(async (tx) => {
+			const week = await tx.orm.public.ChallengeWeek.create({
 				guildId,
 				weekStart: start,
-				weekEnd: end,
-				challenges: { create: specs.map((spec) => ({ slot: spec.slot, template: spec.template, params: JSON.stringify(spec.params), target: spec.target, basePoints: spec.basePoints })) }
-			},
-			include: { challenges: true }
+				weekEnd: end
+			});
+			for (const spec of specs) {
+				await tx.orm.public.Challenge.create({
+					weekId: week.id,
+					slot: spec.slot,
+					template: spec.template,
+					params: JSON.stringify(spec.params),
+					target: spec.target,
+					basePoints: spec.basePoints
+				});
+			}
+			return tx.orm.public.ChallengeWeek.where({ id: week.id }).include('challenges').first();
 		});
+		if (!created) throw new Error(`Challenge week ${guildId} ${start.toISOString()} was not created.`);
 		return toWeek(created);
 	} catch (error) {
 		// Si otra ejecución la creó justo antes, se usa esa.
-		const raced = await prisma.challengeWeek.findUnique({ where: { guildId_weekStart: { guildId, weekStart: start } }, include: { challenges: true } });
+		const raced = await prisma.orm.public.ChallengeWeek.where({ guildId, weekStart: start }).include('challenges').first();
 		if (raced) return toWeek(raced);
 		throw error;
 	}
@@ -82,7 +103,7 @@ export async function ensureWeek(guildId: string, now: Date = new Date()): Promi
 /** Cuentas vinculadas de los miembros del servidor. */
 export async function loadGuildAccounts(guild: Guild): Promise<RiotAccount[]> {
 	if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
-	return (await container.prisma.riotAccount.findMany()).filter((account) => guild.members.cache.has(account.discordId));
+	return (await container.prisma.orm.public.RiotAccount.all()).filter((account) => guild.members.cache.has(account.discordId));
 }
 
 function toParticipant(row: MatchParticipant): ChallengeParticipant {
@@ -110,17 +131,20 @@ export async function loadWeekMatches(accounts: readonly RiotAccount[], week: Pi
 	if (accounts.length === 0) return byDiscord;
 
 	const discordByPuuid = new Map(accounts.map((account) => [account.puuid, account.discordId]));
-	const mine: Array<MatchParticipant & { match: MatchRecord }> = await prisma.matchParticipant.findMany({
-		where: {
-			puuid: { in: accounts.map((account) => account.puuid) },
-			match: {
-				// Arena también se reconoce por su modo de juego: si Riot cambia el ID de la cola, igual cuenta.
-				OR: [{ queueId: { in: [...COUNTABLE_QUEUE_IDS] } }, { gameMode: 'CHERRY' }],
-				gameStartTimestamp: { gte: new Date(week.weekStart.getTime() - LOOKBACK_MS), lt: week.weekEnd }
-			}
-		},
-		include: { match: true }
-	});
+	const puuids = accounts.map((account) => account.puuid);
+	const since = new Date(week.weekStart.getTime() - LOOKBACK_MS);
+	const mine: Array<MatchParticipant & { match: MatchRecord }> = await prisma.orm.public.MatchParticipant
+		.where((participant) => participant.puuid.in(puuids))
+		.where((participant) => participant.match.some((match) =>
+			or(
+				match.queueId.in([...COUNTABLE_QUEUE_IDS]),
+				match.gameMode.eq('CHERRY')
+			)
+		))
+		.where((participant) => participant.match.some((match) => match.gameStartTimestamp.gte(since)))
+		.where((participant) => participant.match.some((match) => match.gameStartTimestamp.lt(week.weekEnd)))
+		.include('match')
+		.all();
 
 	const inWeek = mine.filter((row) => {
 		const endedAt = row.match.gameStartTimestamp.getTime() + row.match.gameDuration * 1_000;
@@ -132,7 +156,8 @@ export async function loadWeekMatches(accounts: readonly RiotAccount[], week: Pi
 	const needTeams = [...new Set(inWeek.filter((row) => !isArenaMatch(row.match.queueId, row.match.gameMode)).map((row) => row.matchId))];
 	const participantsByMatch = new Map<string, MatchParticipant[]>();
 	for (let index = 0; index < needTeams.length; index += CHUNK) {
-		const rows = await prisma.matchParticipant.findMany({ where: { matchId: { in: needTeams.slice(index, index + CHUNK) } } });
+		const chunk = needTeams.slice(index, index + CHUNK);
+		const rows = await prisma.orm.public.MatchParticipant.where((participant) => participant.matchId.in(chunk)).all();
 		for (const row of rows) participantsByMatch.set(row.matchId, [...(participantsByMatch.get(row.matchId) ?? []), row]);
 	}
 
@@ -179,7 +204,7 @@ export async function syncProgress(week: WeekWithChallenges, accounts: readonly 
 	const pending: NewCompletion[] = [];
 
 	for (const challenge of week.challenges) {
-		const existingRows = await prisma.challengeProgress.findMany({ where: { challengeId: challenge.id } });
+		const existingRows = await prisma.orm.public.ChallengeProgress.where({ challengeId: challenge.id }).all();
 		const existing = new Map(existingRows.map((row) => [row.discordId, row]));
 
 		const results = accounts.map((account) => ({ discordId: account.discordId, result: evaluateChallenge(challenge, matchesByMember.get(account.discordId) ?? [], context) }));
@@ -210,8 +235,8 @@ export async function syncProgress(week: WeekWithChallenges, accounts: readonly 
 			const row = unchanged
 				? current
 				: current
-					? await prisma.challengeProgress.update({ where: { id: current.id }, data: desired })
-					: await prisma.challengeProgress.create({ data: { challengeId: challenge.id, discordId, ...desired } });
+					? await prisma.orm.public.ChallengeProgress.where({ id: current.id }).updateFirst(desired)
+					: await prisma.orm.public.ChallengeProgress.create({ challengeId: challenge.id, discordId, ...desired });
 
 			if (row && row.completedAt && !row.announced) {
 				pending.push({ progressId: row.id, challengeId: challenge.id, discordId, position: row.position ?? 0, points: row.points, completedAt: row.completedAt });
@@ -224,7 +249,9 @@ export async function syncProgress(week: WeekWithChallenges, accounts: readonly 
 
 export async function markAnnounced(progressIds: readonly number[]): Promise<void> {
 	if (progressIds.length === 0) return;
-	await container.prisma.challengeProgress.updateMany({ where: { id: { in: [...progressIds] } }, data: { announced: true } });
+	await container.prisma.orm.public.ChallengeProgress
+		.where((progress) => progress.id.in([...progressIds]))
+		.updateAndCount({ announced: true });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -241,10 +268,11 @@ export interface ProgressRow {
 }
 
 export async function loadWeekProgress(week: WeekWithChallenges): Promise<ProgressRow[]> {
-	return container.prisma.challengeProgress.findMany({
-		where: { challengeId: { in: week.challenges.map((challenge) => challenge.id) } },
-		select: { challengeId: true, discordId: true, progress: true, completedAt: true, position: true, points: true }
-	});
+	const ids = week.challenges.map((challenge) => challenge.id);
+	return container.prisma.orm.public.ChallengeProgress
+		.where((progress) => progress.challengeId.in(ids))
+		.select('challengeId', 'discordId', 'progress', 'completedAt', 'position', 'points')
+		.all();
 }
 
 export interface RankingRow {
@@ -258,10 +286,15 @@ export interface RankingRow {
 
 /** Puntos de un mes. Cada punto cuenta en el mes en que terminó la partida que lo consiguió. */
 export async function monthlyRanking(guildId: string, range: { start: Date; end: Date }): Promise<RankingRow[]> {
-	const rows = await container.prisma.challengeProgress.findMany({
-		where: { points: { gt: 0 }, completedAt: { gte: range.start, lt: range.end }, challenge: { week: { guildId } } },
-		select: { discordId: true, points: true, position: true, completedAt: true }
-	});
+	const rows = await container.prisma.orm.public.ChallengeProgress
+		.where((progress) => progress.points.gt(0))
+		.where((progress) => progress.completedAt.gte(range.start))
+		.where((progress) => progress.completedAt.lt(range.end))
+		.where((progress) => progress.challenge.some((challenge) =>
+			challenge.week.some((week) => week.guildId.eq(guildId))
+		))
+		.select('discordId', 'points', 'position', 'completedAt')
+		.all();
 
 	const totals = new Map<string, RankingRow>();
 	for (const row of rows) {

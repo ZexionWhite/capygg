@@ -1,26 +1,54 @@
 import { Box, Text } from 'ink';
 import type { getMetricsSnapshot } from '../data.js';
-import { formatMs, providerLabel, requestsPerMinuteColor, sparkline } from '../format.js';
+import { formatMs, providerLabel, requestsPerMinuteColor, short, sparkline } from '../format.js';
 import { Panel, Stat } from '../components/Panel.js';
 import { C } from '../theme.js';
 
 interface MetricsPageProps {
 	metrics: ReturnType<typeof getMetricsSnapshot>;
+	compact: boolean;
+	contentWidth: number;
+	statWidth: number;
 }
 
-export function MetricsPage({ metrics }: MetricsPageProps) {
+export function MetricsPage({ metrics, compact, contentWidth, statWidth }: MetricsPageProps) {
 	const totalRequests = metrics.reduce((sum, metric) => sum + metric.totalRequests, 0);
 	const requestsLastMinute = metrics.reduce((sum, metric) => sum + metric.requestsPerMinute, 0);
 	const recentErrors = metrics.reduce((sum, metric) => sum + metric.errorsLastMinute, 0);
 	const recent429 = metrics.reduce((sum, metric) => sum + metric.rateLimitedLastMinute, 0);
 
+	if (compact) {
+		return (
+			<Box flexDirection="column" flexGrow={1}>
+				<Text color={C.text}>RPM {requestsLastMinute} · Session {totalRequests} requests</Text>
+				<Text color={C.muted}>Errors (60s) {recentErrors} · Rate limits (60s) {recent429}</Text>
+				<Panel title="Provider metrics · rolling 60 seconds" flexGrow={1}>
+					{metrics.map((metric) => (
+						<Box key={metric.provider} flexDirection="column" marginBottom={1}>
+							<Box flexDirection="row" justifyContent="space-between">
+								<Text color={C.text} bold>{providerLabel(metric.provider)}</Text>
+								<Text color={requestsPerMinuteColor(metric.requestsPerMinute)}>
+									{metric.requestsPerMinute}/m · {metric.errorRate}% errors
+								</Text>
+							</Box>
+							<Text color={C.muted}>
+								AVG {formatMs(metric.averageLatencyMs)} · P95 {formatMs(metric.p95LatencyMs)} ·{' '}
+								{metric.lastStatus === null ? 'NO HTTP DATA' : `HTTP ${metric.lastStatus}`}
+							</Text>
+						</Box>
+					))}
+				</Panel>
+			</Box>
+		);
+	}
+
 	return (
 		<Box flexDirection="column" flexGrow={1}>
 			<Box flexDirection="row" marginBottom={1}>
-				<Stat label="Requests / min" value={requestsLastMinute} accent={C.cyan} />
-				<Stat label="Session requests" value={totalRequests} accent={C.green} />
-				<Stat label="Errors · 60s" value={recentErrors} accent={recentErrors ? C.red : C.green} />
-				<Stat label="Rate limits · 60s" value={recent429} accent={recent429 ? C.yellow : C.green} />
+				<Stat label="Requests / min" value={requestsLastMinute} accent={C.cyan} width={statWidth} />
+				<Stat label="Session requests" value={totalRequests} accent={C.green} width={statWidth} />
+				<Stat label="Errors · 60s" value={recentErrors} accent={recentErrors ? C.red : C.green} width={statWidth} />
+				<Stat label="Rate limits · 60s" value={recent429} accent={recent429 ? C.yellow : C.green} width={statWidth} />
 			</Box>
 
 			<Panel title="Provider performance · rolling 60 seconds" flexGrow={1}>
@@ -56,7 +84,7 @@ export function MetricsPage({ metrics }: MetricsPageProps) {
 			</Panel>
 
 			<Box flexDirection="row" marginTop={1}>
-				<Panel title="Latency">
+				<Panel title="Latency" width={Math.floor(contentWidth / 2)}>
 					{metrics.map((metric) => (
 						<Box key={metric.provider} flexDirection="row" justifyContent="space-between">
 							<Text color={C.text}>{providerLabel(metric.provider)}</Text>
@@ -67,7 +95,7 @@ export function MetricsPage({ metrics }: MetricsPageProps) {
 					))}
 				</Panel>
 
-				<Panel title="Last HTTP response">
+				<Panel title="Last HTTP response" width={Math.floor(contentWidth / 2)}>
 					{metrics.map((metric) => (
 						<Box key={metric.provider} flexDirection="row" justifyContent="space-between">
 							<Text color={C.text}>{providerLabel(metric.provider)}</Text>
@@ -91,7 +119,7 @@ export function MetricsPage({ metrics }: MetricsPageProps) {
 
 			<Box marginTop={1}>
 				<Text color={C.muted}>
-					HTTP/REST request boundaries only. Cached reads are excluded; Discord Gateway heartbeat frames are not REST requests.
+					{short('HTTP/REST request boundaries only. Cached reads are excluded; Discord Gateway heartbeat frames are not REST requests.', contentWidth - 4)}
 				</Text>
 			</Box>
 		</Box>

@@ -4,8 +4,11 @@
  */
 
 export type LogFilter = 'all' | 'info' | 'warn' | 'error' | 'debug' | 'trace' | 'fatal';
+export type AppLogLevel = Exclude<LogFilter, 'all'>;
 
 export type LogEvent =
+  | { type: 'APP_LOG'; timestamp: number; level: AppLogLevel; scope: string; message: string }
+
   // User commands
   | { type: 'COMMAND'; timestamp: number; userId: string; guildId: string | null; command: string; subcommand?: string; args: Record<string, unknown>; durationMs: number; success: boolean; error?: string }
 
@@ -42,6 +45,7 @@ export function isErrorEvent(e: LogEvent): e is Extract<LogEvent, { type: 'ERROR
 
 /** Human-readable label for each event type (for TUI display). */
 export const EVENT_TYPE_LABELS: Record<LogEvent['type'], string> = {
+  APP_LOG: 'APP',
   COMMAND: 'COMMAND',
   ROLE_CHANGE: 'ROLE',
   ELO_SYNC: 'ELO',
@@ -54,6 +58,7 @@ export const EVENT_TYPE_LABELS: Record<LogEvent['type'], string> = {
 
 /** Color per event type (for TUI). */
 export const EVENT_TYPE_COLORS: Record<LogEvent['type'], string> = {
+  APP_LOG: '#8b91a8',
   COMMAND: '#5fe39a',
   ROLE_CHANGE: '#f3b94d',
   ELO_SYNC: '#62cf81',
@@ -67,6 +72,8 @@ export const EVENT_TYPE_COLORS: Record<LogEvent['type'], string> = {
 /** Short summary for list view. */
 export function eventSummary(e: LogEvent): string {
   switch (e.type) {
+    case 'APP_LOG':
+      return `[${e.scope}] ${e.message}`;
     case 'COMMAND':
       return `/${e.command}${e.subcommand ? ` ${e.subcommand}` : ''} ${e.durationMs}ms ${e.success ? '✓' : '✗'}${e.error ? ` (${e.error})` : ''}`;
     case 'ROLE_CHANGE':
@@ -98,6 +105,11 @@ export function eventDetails(e: LogEvent): string[] {
   if ('puuid' in e && e.puuid) lines.push(`PUUID: ${e.puuid}`);
 
   switch (e.type) {
+    case 'APP_LOG':
+      lines.push(`Level: ${e.level}`);
+      lines.push(`Scope: ${e.scope}`);
+      lines.push(`Message: ${e.message}`);
+      break;
     case 'COMMAND':
       lines.push(`Command: /${e.command}${e.subcommand ? ` ${e.subcommand}` : ''}`);
       lines.push(`Args: ${JSON.stringify(e.args)}`);
@@ -149,4 +161,21 @@ export function eventDetails(e: LogEvent): string[] {
   }
 
   return lines;
+}
+
+export function eventLogLevel(e: LogEvent): AppLogLevel {
+  switch (e.type) {
+    case 'APP_LOG':
+      return e.level;
+    case 'ERROR':
+      return 'error';
+    case 'CRON_TICK':
+      return e.status === 'error' ? 'error' : e.status === 'partial' ? 'warn' : 'info';
+    case 'API_BATCH':
+      return e.errors > 0 ? 'error' : e.rateLimited > 0 ? 'warn' : 'info';
+    case 'COMMAND':
+      return e.success ? 'info' : 'error';
+    default:
+      return 'info';
+  }
 }

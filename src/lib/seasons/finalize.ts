@@ -62,21 +62,32 @@ export async function finalizeSeason(season: number, closedAt = new Date()): Pro
 	const queue = QUEUES.SOLO;
 	const summary: FinalizeSummary = { season, finalized: 0, unranked: 0, keptManual: 0 };
 
-	const accounts = await prisma.rankHistory.findMany({ where: { season, queue }, distinct: ['puuid'], select: { puuid: true } });
+	const historyAccounts = await prisma.orm.public.RankHistory
+		.where({ season, queue })
+		.select('puuid')
+		.all();
+	const accounts = [...new Set(historyAccounts.map((account) => account.puuid))].map((puuid) => ({ puuid }));
 
 	for (const { puuid } of accounts) {
-		const rows = await prisma.rankHistory.findMany({ where: { puuid, season, queue }, orderBy: { capturedAt: 'desc' }, take: ROWS_PER_ACCOUNT });
+		const rows = await prisma.orm.public.RankHistory
+			.where({ puuid, season, queue })
+			.orderBy((row) => row.capturedAt.desc())
+			.limit(ROWS_PER_ACCOUNT)
+			.all();
 		const final = pickFinalRow([...rows].reverse(), closedAt);
 		if (!final) continue;
 
-		const existing = await prisma.seasonFinal.findUnique({ where: { puuid_season_queue: { puuid, season, queue } } });
+		const existing = await prisma.orm.public.SeasonFinal.where({ puuid, season, queue }).first();
 		if (existing?.source === 'manual') {
 			summary.keptManual++;
 			continue;
 		}
 
 		const data = { tier: final.tier, division: final.division, lp: final.lp, source: 'auto', finalizedAt: new Date() };
-		await prisma.seasonFinal.upsert({ where: { puuid_season_queue: { puuid, season, queue } }, create: { puuid, season, queue, ...data }, update: data });
+		await prisma.orm.public.SeasonFinal.upsert({
+			create: { puuid, season, queue, ...data },
+			update: data
+		});
 
 		if (final.tier === UNRANKED) summary.unranked++;
 		else summary.finalized++;

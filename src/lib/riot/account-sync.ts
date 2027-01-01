@@ -1,11 +1,13 @@
-import { container } from '@sapphire/framework';
-import type { RiotAccount } from '../../generated/prisma/client.js';
+import type { Scalars } from '@prisma/orm-postgres/components/runtime';
+import type { Models } from '../../prisma/contract.js';
+import { db } from '../../prisma/db.js';
 import type { Region } from '../types/index.js';
 import type { RiotSummonerResponse } from '../types/riot.js';
 import { RiotApiError, riotClient } from './client.js';
 import { createLogger } from '../logger.js';
 
 const logger = createLogger('riot.account-sync');
+type RiotAccount = Scalars<Models.public_RiotAccount>;
 
 /**
  * Los PUUID de Riot se cifran por API key: al cambiar de key, los guardados dejan de servir (HTTP 400).
@@ -15,17 +17,20 @@ export async function refreshStoredPuuid(account: RiotAccount, region: Region): 
 	const fresh = await riotClient.getAccountByRiotId(account.gameName, account.tagLine, region);
 	if (fresh.puuid === account.puuid) return account;
 
-	const taken = await container.prisma.riotAccount.findUnique({ where: { puuid: fresh.puuid } });
+	const taken = await db.orm.public.RiotAccount.first({ puuid: fresh.puuid });
 	if (taken) throw new RiotApiError('INVALID_PUUID', 'The refreshed PUUID is already stored for another account.');
 
-	return container.prisma.$transaction(async (tx) => {
-		await tx.rankSnapshot.updateMany({ where: { puuid: account.puuid }, data: { puuid: fresh.puuid } });
-		await tx.matchParticipant.updateMany({ where: { puuid: account.puuid }, data: { puuid: fresh.puuid } });
-		await tx.otpOverride.updateMany({ where: { puuid: account.puuid }, data: { puuid: fresh.puuid } });
-		return tx.riotAccount.update({
-			where: { puuid: account.puuid },
-			data: { puuid: fresh.puuid, gameName: fresh.gameName, tagLine: fresh.tagLine }
+	return db.transaction(async (tx) => {
+		await tx.orm.public.RankSnapshot.where({ puuid: account.puuid }).updateAll({ puuid: fresh.puuid });
+		await tx.orm.public.MatchParticipant.where({ puuid: account.puuid }).updateAll({ puuid: fresh.puuid });
+		await tx.orm.public.OtpOverride.where({ puuid: account.puuid }).updateAll({ puuid: fresh.puuid });
+		const updated = await tx.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst({
+			puuid: fresh.puuid,
+			gameName: fresh.gameName,
+			tagLine: fresh.tagLine
 		});
+		if (!updated) throw new Error(`Riot account ${account.puuid} was not found while refreshing its PUUID.`);
+		return updated;
 	});
 }
 
@@ -58,10 +63,12 @@ export async function syncRiotId(account: RiotAccount, region: Region): Promise<
 		if (current.gameName === account.gameName && current.tagLine === account.tagLine) return account;
 
 		logger.info(`Riot ID actualizado: ${account.gameName}#${account.tagLine} -> ${current.gameName}#${current.tagLine}`);
-		return await container.prisma.riotAccount.update({
-			where: { puuid: account.puuid },
-			data: { gameName: current.gameName, tagLine: current.tagLine }
+		const updated = await db.orm.public.RiotAccount.where({ puuid: account.puuid }).updateFirst({
+			gameName: current.gameName,
+			tagLine: current.tagLine
 		});
+		if (!updated) throw new Error(`Riot account ${account.puuid} was not found while syncing its Riot ID.`);
+		return updated;
 	} catch (error) {
 		logger.warn(`No pude sincronizar el Riot ID de ${account.gameName}#${account.tagLine}: ${String(error)}`);
 		return account;
