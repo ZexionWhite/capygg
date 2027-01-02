@@ -90,20 +90,26 @@ export function bundledFontFiles(): string[] {
 /*  Imágenes remotas (Data Dragon)                                             */
 /* -------------------------------------------------------------------------- */
 
-const REMOTE_TIMEOUT_MS = 4_000;
+const REMOTE_TIMEOUT_MS = 6_000;
+const REMOTE_ATTEMPTS = 2;
 const REMOTE_MAX_BYTES = 3 * 1024 * 1024;
 const REMOTE_FAILURE_TTL_MS = 5 * 60_000;
+/** Un corte de red o un 5xx suele durar poco: se vuelve a probar mucho antes que un 404. */
+const REMOTE_TRANSIENT_TTL_MS = 15_000;
 const REMOTE_CACHE_LIMIT = 800;
 const remoteCache = new Map<string, Promise<string | null>>();
 
-/** Descarga una imagen como data URI. Cachea los aciertos y los fallos (por 5 min). Nunca lanza: devuelve `null`. */
+/** Descarga una imagen como data URI. Cachea los aciertos y, por un rato, los fallos. Nunca lanza: devuelve `null`. */
 export function remoteImage(url: string): Promise<string | null> {
 	const existing = remoteCache.get(url);
 	if (existing) return existing;
 
-	const request = download(url).then((result) => {
-		if (result === null) setTimeout(() => remoteCache.delete(url), REMOTE_FAILURE_TTL_MS).unref();
-		return result;
+	const request = download(url).then(({ data, failure, transient }) => {
+		if (data === null) {
+			log.warn(`No pude cargar ${url}: ${failure}.`);
+			setTimeout(() => remoteCache.delete(url), transient ? REMOTE_TRANSIENT_TTL_MS : REMOTE_FAILURE_TTL_MS).unref();
+		}
+		return data;
 	});
 
 	remoteCache.set(url, request);
@@ -132,24 +138,44 @@ function sniffImageType(bytes: Buffer): string | null {
 	return null;
 }
 
-async function download(url: string): Promise<string | null> {
+interface Download {
+	data: string | null;
+	failure?: string;
+	/** `true` si tiene sentido volver a probar pronto (timeout, red, 429 o 5xx). */
+	transient?: boolean;
+}
+
+async function download(url: string): Promise<Download> {
+	let result = await downloadOnce(url);
+	for (let attempt = 1; attempt < REMOTE_ATTEMPTS && result.transient; attempt++) result = await downloadOnce(url);
+	return result;
+}
+
+async function downloadOnce(url: string): Promise<Download> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
 
 	try {
 		const response = await instrumentedFetch(url, { signal: controller.signal });
-		if (!response.ok) return null;
+		if (!response.ok) {
+			return { data: null, failure: `HTTP ${response.status}`, transient: response.status === 429 || response.status >= 500 };
+		}
 
 		const bytes = Buffer.from(await response.arrayBuffer());
-		if (bytes.length === 0 || bytes.length > REMOTE_MAX_BYTES) return null;
+		if (bytes.length === 0 || bytes.length > REMOTE_MAX_BYTES) return { data: null, failure: `tamaño inválido (${bytes.length} bytes)` };
 
 		// El formato se detecta por los bytes: no se confía en el header ni en la extensión (ej. una página de error con 200).
 		const contentType = sniffImageType(bytes);
-		if (!contentType) return null;
+		if (!contentType) return { data: null, failure: 'la respuesta no es una imagen' };
 
-		return `data:${contentType};base64,${bytes.toString('base64')}`;
-	} catch {
-		return null;
+		return { data: `data:${contentType};base64,${bytes.toString('base64')}` };
+	} catch (error) {
+		const failure = controller.signal.aborted
+			? `timeout de ${REMOTE_TIMEOUT_MS} ms`
+			: error instanceof Error
+				? `${error.message}${error.cause instanceof Error ? ` (${error.cause.message})` : ''}`
+				: String(error);
+		return { data: null, failure, transient: true };
 	} finally {
 		clearTimeout(timeout);
 	}
