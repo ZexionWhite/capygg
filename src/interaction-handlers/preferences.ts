@@ -62,7 +62,8 @@ export class PreferencesHandler extends InteractionHandler {
 					const flags = { playsSolo: selected.has('SOLO'), playsFlex: selected.has('FLEX'), playsNormals: selected.has('NORMALS'), playsAram: selected.has('ARAM') };
 					await this.container.prisma.orm.public.PlayerGuildPreference.upsert({
 						create: { guildId: interaction.guild.id, discordId: interaction.user.id, ...flags },
-						update: flags
+						update: flags,
+						conflictOn: ['guildId', 'discordId']
 					});
 					await syncQueuePreferenceRoles(interaction.guild, interaction.user.id);
 					return await interaction.editReply(v2(buildPreferencesMessage(await loadPreferencesView(interaction.user.id, interaction.guildId))));

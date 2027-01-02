@@ -69,7 +69,8 @@ export class VerifyAccountSubmitHandler extends InteractionHandler {
 				};
 				await this.container.prisma.orm.public.PlayerGuildPreference.upsert({
 					create: { guildId: interaction.guildId, discordId: interaction.user.id, ...preference },
-					update: preference
+					update: preference,
+					conflictOn: ['guildId', 'discordId']
 				});
 			}
 

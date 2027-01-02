@@ -261,7 +261,8 @@ export async function refreshPlayerAutomation(puuid: string, options: Automation
 			},
 			update: {
 				primaryLane: lane
-			}
+			},
+			conflictOn: ['guildId', 'discordId']
 		});
 
 		// Synchronize lane roles.
