@@ -359,7 +359,7 @@ export async function matchHistory(discordId: string, name: string, filter: Queu
 
 	const wins = rows.filter((row) => row.win).length;
 	const describeRow = (row: Row, index: number) =>
-		`${index + 1}. ${date(row.match.gameStartTimestamp)} · ${row.match.queueLabel} · ${row.win ? 'Victoria' : 'Derrota'} · ${row.championName}${row.teamPosition ? ` (${row.teamPosition})` : ''} ${row.kills}/${row.deaths}/${row.assists} (KDA ${kda(row)}) · nivel ${row.champLevel ?? '?'} · ${cs(row)} CS (${csPerMin(row)}/min) · daño ${row.totalDamageDealtToChampions ?? '?'} · visión ${row.visionScore ?? '?'} · curación ${row.totalHeal ?? '?'} · escudos ${row.totalDamageShieldedOnTeammates ?? '?'} · ${minutes(row.match.gameDuration)} min`;
+		`${index + 1}. ${date(row.match.gameStartTimestamp)} · ${getQueueLabel(row.match.queueId, row.match.mapId)} · ${row.win ? 'Victoria' : 'Derrota'} · ${row.championName}${row.teamPosition ? ` (${row.teamPosition})` : ''} ${row.kills}/${row.deaths}/${row.assists} (KDA ${kda(row)}) · nivel ${row.champLevel ?? '?'} · ${cs(row)} CS (${csPerMin(row)}/min) · daño ${row.totalDamageDealtToChampions ?? '?'} · visión ${row.visionScore ?? '?'} · curación ${row.totalHeal ?? '?'} · escudos ${row.totalDamageShieldedOnTeammates ?? '?'} · ${minutes(row.match.gameDuration)} min`;
 	if (requestedCount > 20) {
 		const byChampion = new Map<string, Row[]>();
 		for (const row of rows) byChampion.set(row.championName, [...(byChampion.get(row.championName) ?? []), row]);
@@ -590,7 +590,7 @@ export async function matchDetail(discordId: string, name: string, filter: Queue
 
 	const lines = [
 		HEADER,
-		`${name} — partida ${date(row.match.gameStartTimestamp)} · ${row.match.queueLabel} · parche ${row.match.gameVersion?.split('.').slice(0, 2).join('.') ?? '?'} · ${minutes(row.match.gameDuration)} min · ${row.win ? 'VICTORIA' : 'DERROTA'}`,
+		`${name} — partida ${date(row.match.gameStartTimestamp)} · ${getQueueLabel(row.match.queueId, row.match.mapId)} · parche ${row.match.gameVersion?.split('.').slice(0, 2).join('.') ?? '?'} · ${minutes(row.match.gameDuration)} min · ${row.win ? 'VICTORIA' : 'DERROTA'}`,
 		...(row.match.rawMatchStatus === 'available'
 			? []
 			: [
@@ -770,7 +770,7 @@ export async function matchCoachingAnalysis(discordId: string, name: string, fil
 	if (!row || rows.length < index)
 		return `${HEADER}\n${name}: no tengo una partida número ${index} guardada${filter === 'todas' ? '' : ` en ${filter}`}.`;
 
-	const intro = `${name} — ${date(row.match.gameStartTimestamp)} · ${row.match.queueLabel} · parche ${row.match.gameVersion?.split('.').slice(0, 2).join('.') ?? '?'} · ${row.win ? 'victoria' : 'derrota'}.`;
+	const intro = `${name} — ${date(row.match.gameStartTimestamp)} · ${getQueueLabel(row.match.queueId, row.match.mapId)} · parche ${row.match.gameVersion?.split('.').slice(0, 2).join('.') ?? '?'} · ${row.win ? 'victoria' : 'derrota'}.`;
 	const participants = await container.prisma.orm.public.MatchParticipant.where({ matchId: row.matchId })
 		.select(
 			'participantId',
