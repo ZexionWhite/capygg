@@ -71,7 +71,7 @@ export async function addAlias(guildId: string, discordId: string, raw: string, 
 		return { ok: false, reason: 'limit' };
 
 	const alias = normalizeText(display);
-	await prisma.orm.public.UserAlias.upsert({ create: { guildId, discordId, alias, display, source }, update: { display } });
+	await prisma.orm.public.UserAlias.upsert({ create: { guildId, discordId, alias, display, source }, update: { display }, conflictOn: ['guildId', 'discordId', 'alias'] });
 	aliasCache.delete(guildId);
 	return { ok: true, alias: display };
 }

@@ -11,10 +11,10 @@ export async function usageCount(key: string): Promise<number> {
 
 export async function addUsage(key: string, amount = 1): Promise<void> {
 	const plan = container.prisma.raw.sql`
-		INSERT INTO "public"."AiUsage" ("key", "count")
-		VALUES (${key}, ${amount})
+		INSERT INTO "public"."AiUsage" ("key", "count", "updatedAt")
+		VALUES (${key}, ${amount}, now())
 		ON CONFLICT ("key") DO UPDATE
-		SET "count" = "AiUsage"."count" + EXCLUDED."count"
+		SET "count" = "AiUsage"."count" + EXCLUDED."count", "updatedAt" = EXCLUDED."updatedAt"
 	`
 		.affectedCount()
 		.build();

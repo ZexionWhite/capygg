@@ -7,6 +7,8 @@ const logger = createLogger('cron');
 interface CronJobOptions {
 	runOnStart?: boolean;
 	timezone?: string;
+	/** Tarea corta que no debe esperar un cupo compartido con las sincronizaciones largas del worker. */
+	skipCronSlot?: boolean;
 }
 
 interface RegisteredJob {
@@ -94,7 +96,7 @@ function registerJob(
 			const startedAt = Date.now();
 			logger.info(`${name} started.`);
 			try {
-				const summary = await withDistributedCronSlot(handler);
+				const summary = options.skipCronSlot ? await handler() : await withDistributedCronSlot(handler);
 				job.lastDurationMs = Date.now() - startedAt;
 				job.lastStatus = 'success';
 				job.lastSummary = summary ?? null;

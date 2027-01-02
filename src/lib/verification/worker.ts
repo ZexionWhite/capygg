@@ -30,7 +30,7 @@ export function startVerificationWorker(): void {
 
 	const expression = `*/${intervalSeconds} * * * * *`;
 
-	scheduleCronJob('verification-poll', expression, runVerificationCycle, { runOnStart: true });
+	scheduleCronJob('verification-poll', expression, runVerificationCycle, { runOnStart: true, skipCronSlot: true });
 }
 
 async function runVerificationCycle(): Promise<string> {

@@ -5,7 +5,7 @@ import { getRedisConnection } from '../redis.js';
 import { withDistributedCronSlot } from './distributed-request-limiter.js';
 import { closePlayerAutomationQueueProducer, enqueueScheduledPlayerAutomation } from '../player/automation-queue.js';
 import { telemetry } from '../telemetry.js';
-import { syncChampionMasteries, syncMatchBackfill, syncMatchHistory } from './data-sync.js';
+import { requestBackfillStop, syncChampionMasteries, syncMatchBackfill, syncMatchHistory } from './data-sync.js';
 import { RIOT_DATA_QUEUE_NAME, RIOT_DATA_SCHEDULES, type RiotDataJobData, type RiotDataJobName, type RiotDataQueue } from './data-sync-queue.js';
 
 const logger = createLogger('riot.data-worker');
@@ -35,6 +35,7 @@ function processJob(job: Job<RiotDataJobData, string, RiotDataJobName>): Promise
 }
 
 async function closeResources(worker: Worker<RiotDataJobData, string, RiotDataJobName>, queue: RiotDataQueue): Promise<void> {
+	requestBackfillStop();
 	const workerResult = await Promise.allSettled([worker.close()]);
 	const queueResults = await Promise.allSettled([queue.close(), closePlayerAutomationQueueProducer()]);
 	const failures = [

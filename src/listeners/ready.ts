@@ -33,7 +33,7 @@ export class UserEvent extends Listener {
 			registerManagedCronJob(job.name, job.pattern, () => enqueueRiotDataJob(job.name));
 		}
 		// Cierra las búsquedas de /lfg y /duo que vencieron.
-		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts);
+		scheduleCronJob('lfg-expiry', '0 * * * * *', expireLfgPosts, { skipCronSlot: true });
 		// Actualiza los challenges y el ranking unos minutos después de cada sincronización de partidas.
 		scheduleCronJob('challenges-refresh', '0 3-59/10 * * * *', refreshAllChallenges);
 	}
