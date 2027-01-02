@@ -1,0 +1,41 @@
+  group: capygg-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Build
+        run: npm run build
+
+      - name: Run TUI tests
+        run: node --test dist/tui/layout.test.js dist/tui/format.test.js
+
+      - name: Run timeline and AI tests
+        run: >-
+          node --test
+          dist/lib/riot/timeline-analysis.test.js
+          dist/lib/riot/timeline-storage.test.js
+          dist/lib/riot/behavior-analysis.test.js
+          dist/lib/riot/map-zones.test.js
+          dist/lib/riot/match-coach.test.js
+          dist/lib/riot/search.test.js
+          dist/lib/ai/tools.test.js
+          dist/lib/ai/client.test.js
+
+      - name: Test SQLite-to-PostgreSQL importer
+        run: npm run test:db-migration

@@ -1,0 +1,154 @@
+name: CapyGG CD - Linux laptop
+
+on:
+  workflow_run:
+    workflows: ["CapyGG CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capygg-cd-laptop
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Linux laptop
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 45
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Check laptop prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          deploy_root="$HOME/capygg"
+          if [[ ! -f "$deploy_root/.env" ]]; then
+            mkdir -p "$deploy_root"
+            install -m 0600 .env.example "$deploy_root/.env.example"
+            echo "::error::Created $deploy_root/.env.example. Configure it as .env, then rerun this deployment."
+            exit 1
+          fi
+
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+          if [[ ! -S "$XDG_RUNTIME_DIR/bus" ]]; then
+            echo "::error::The runner user has no systemd user bus. Enable lingering for that user and retry."
+            exit 1
+          fi
+          systemctl --user show-environment >/dev/null
+
+          service_node_version=$(/bin/bash -lc 'node --version' | tail -n 1)
+          /bin/bash -lc 'npm --version' >/dev/null
+          node - "$service_node_version" <<'NODE'
+          const [major, minor] = process.argv[2].replace(/^v/, '').split('.').map(Number);
+          const supported = (major === 22 && minor >= 18) || (major === 24 && minor >= 11) || major >= 26;
+          if (!supported) {
+            console.error(`The Node.js available to systemd must satisfy package.json engines; found ${process.argv[2]}.`);
+            process.exit(1);
+          }
+          NODE
+
+      - name: Install, migrate, and restart
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          deploy_root="$HOME/capygg"
+          releases_dir="$deploy_root/releases"
+          release_key="$(git rev-parse HEAD)-${GITHUB_RUN_ID}"
+          release_dir="$releases_dir/$release_key"
+          current_link="$deploy_root/current"
+          user_units_dir="$HOME/.config/systemd/user"
+
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+
+          mkdir -p "$releases_dir" "$user_units_dir"
+
+          if [[ -e "$release_dir" ]]; then
+            echo "Removing incomplete release: $release_dir"
+            rm -rf -- "$release_dir"
+          fi
+
+          mkdir "$release_dir"
+          git archive HEAD | tar -x -C "$release_dir"
+          rm -f "$release_dir/.env"
+          ln -s "$deploy_root/.env" "$release_dir/.env"
+
+          cd "$release_dir"
+          npm ci --include=dev
+          npm run build
+
+          install -m 0644 deploy/systemd/capygg-bot.service "$user_units_dir/capygg-bot.service"
+          install -m 0644 deploy/systemd/capygg-worker.service "$user_units_dir/capygg-worker.service"
+          systemctl --user daemon-reload
+          systemctl --user enable capygg-bot.service capygg-worker.service
+
+          npm run db:migrate -- --dry-run
+
+          bot_was_active=false
+          worker_was_active=false
+          migration_applied=false
+          restore_previous_services() {
+            status=$?
+            trap - EXIT
+            if [[ "$migration_applied" == false ]]; then
+              if [[ "$bot_was_active" == true ]]; then
+                systemctl --user start capygg-bot.service || echo "::error::Could not restart the previous bot service."
+              fi
+              if [[ "$worker_was_active" == true ]]; then
+                systemctl --user start capygg-worker.service || echo "::error::Could not restart the previous worker service."
+              fi
+            fi
+            exit "$status"
+          }
+          trap restore_previous_services EXIT
+
+          if systemctl --user is-active --quiet capygg-bot.service; then
+            bot_was_active=true
+            systemctl --user stop capygg-bot.service
+          fi
+          if systemctl --user is-active --quiet capygg-worker.service; then
+            worker_was_active=true
+            systemctl --user stop capygg-worker.service
+          fi
+
+          npm run db:migrate
+          migration_applied=true
+
+          ln -sfn "$release_dir" "$deploy_root/current.next"
+          mv -Tf "$deploy_root/current.next" "$current_link"
+          systemctl --user restart capygg-bot.service capygg-worker.service
+          sleep 3
+          systemctl --user is-active --quiet capygg-bot.service
+          systemctl --user is-active --quiet capygg-worker.service
+          trap - EXIT
+
+          mapfile -t old_releases < <(
+            find "$releases_dir" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' |
+              sort -rn |
+              awk 'NR > 3 { print $2 }'
+          )
+          for old_release in "${old_releases[@]}"; do
+            [[ "$old_release" =~ ^[0-9a-f]{40}-[0-9]+$ ]] || continue
+            [[ "$old_release" == "$release_key" ]] && continue
+            rm -rf -- "$releases_dir/$old_release"
+          done
