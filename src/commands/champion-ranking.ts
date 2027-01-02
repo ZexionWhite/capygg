@@ -107,7 +107,15 @@ export class ChampionRankingCommand extends Command {
 					}
 
 					// Armar la imagen puede tardar más de 3 segundos: se confirma el click y se edita después.
-					await button.deferUpdate();
+					// Si el clic llegó tarde o Discord ya lo descartó (10062), no hay nada que actualizar.
+					const acknowledged = await button.deferUpdate().then(
+						() => true,
+						(error: unknown) => {
+							this.container.logger.warn('No pude confirmar el clic de un botón.', error);
+							return false;
+						}
+					);
+					if (!acknowledged) return;
 					if (busy) return;
 					busy = true;
 

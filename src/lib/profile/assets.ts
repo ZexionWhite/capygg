@@ -181,15 +181,18 @@ async function downloadOnce(url: string): Promise<Download> {
 	}
 }
 
+/** Riot manda `FiddleSticks` en las partidas, pero el archivo en Data Dragon es `Fiddlesticks` (con la otra grafía da 403). */
+const championFile = (name: string) => (name === 'FiddleSticks' ? 'Fiddlesticks' : name);
+
 export function ddragonUrls(version: string) {
 	const base = `https://ddragon.leagueoflegends.com/cdn/${version}/img`;
 	return {
-		champion: (name: string) => `${base}/champion/${encodeURIComponent(name)}.png`,
+		champion: (name: string) => `${base}/champion/${encodeURIComponent(championFile(name))}.png`,
 		item: (id: number) => `${base}/item/${id}.png`,
 		spell: (file: string) => `${base}/spell/${encodeURIComponent(file)}`,
 		profileIcon: (id: number) => `${base}/profileicon/${id}.png`,
 		/** Community Dragon publica los íconos nuevos apenas salen, sin esperar al próximo parche de Data Dragon. */
 		profileIconFallback: (id: number) => `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${id}.jpg`,
-		splash: (name: string) => `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${encodeURIComponent(name)}_0.jpg`
+		splash: (name: string) => `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${encodeURIComponent(championFile(name))}_0.jpg`
 	};
 }

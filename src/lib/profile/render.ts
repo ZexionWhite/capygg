@@ -1,4 +1,4 @@
-import { Resvg } from '@resvg/resvg-js';
+import { renderAsync } from '@resvg/resvg-js';
 import { fullRankLabel, shortRankLabel } from '../seasons/labels.js';
 import { ELO_TIERS } from '../constants.js';
 import { championDisplayNames, summonerSpellFiles } from '../ddragon.js';
@@ -176,16 +176,17 @@ export async function renderProfileImage(data: ProfileRenderData): Promise<Buffe
 	return rasterize(svg);
 }
 
-export function rasterize(svg: string): Buffer {
+/** Dibuja el SVG fuera del hilo principal: en el principal frenaba los crons y los botones mientras dibujaba. */
+export async function rasterize(svg: string): Promise<Buffer> {
 	const fontFiles = bundledFontFiles();
-	const resvg = new Resvg(svg, {
+	const image = await renderAsync(svg, {
 		fitTo: { mode: 'zoom', value: RENDER_SCALE },
 		font: fontFiles.length
 			? { fontFiles, loadSystemFonts: false, defaultFontFamily: 'Inter' }
 			: { loadSystemFonts: true, defaultFontFamily: 'Inter' }
 	});
 
-	return resvg.render().asPng();
+	return image.asPng();
 }
 
 /* -------------------------------------------------------------------------- */
