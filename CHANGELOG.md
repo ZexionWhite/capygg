@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.14.2](https://github.com/ZexionWhite/capygg/compare/v1.14.1...v1.14.2) (2027-01-02)
+
+### Bug Fixes
+
+* add conflict resolution for PlayerGuildPreference upsert operations ([29a860f](https://github.com/ZexionWhite/capygg/commit/29a860f5398a4c52e6d2e292179c337e2bb10ff4))
+
 ## [1.14.1](https://github.com/ZexionWhite/capygg/compare/v1.14.0...v1.14.1) (2027-01-02)
 
 ### Bug Fixes
