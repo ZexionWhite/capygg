@@ -118,6 +118,12 @@ jobs:
           export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 
           mkdir -p "$releases_dir" "$user_units_dir"
+
+          if [[ -e "$release_dir" ]]; then
+            echo "Removing incomplete release: $release_dir"
+            rm -rf -- "$release_dir"
+          fi
+
           mkdir "$release_dir"
           git archive "$GITHUB_SHA" | tar -x -C "$release_dir"
           rm -f "$release_dir/.env"

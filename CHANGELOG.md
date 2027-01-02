@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.14.1](https://github.com/ZexionWhite/capygg/compare/v1.14.0...v1.14.1) (2027-01-02)
+
+### Bug Fixes
+
+* add cleanup step for incomplete releases in deployment workflow ([30ee5e1](https://github.com/ZexionWhite/capygg/commit/30ee5e108a1b86ea916cdcd5883d6b4938b57e58))
+
 ## [1.14.0](https://github.com/ZexionWhite/capygg/compare/v1.13.0...v1.14.0) (2027-01-01)
 
 ### Features
