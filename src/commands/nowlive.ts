@@ -1,6 +1,15 @@
 import { ApplyOptions } from '@sapphire/decorators';
 import { Command } from '@sapphire/framework';
-import { ActionRowBuilder, ApplicationCommandOptionType, AttachmentBuilder, ButtonBuilder, ButtonStyle, ComponentType } from 'discord.js';
+import {
+	ActionRowBuilder,
+	ApplicationCommandOptionType,
+	AttachmentBuilder,
+	ButtonBuilder,
+	ButtonStyle,
+	ComponentType,
+	DiscordAPIError,
+	RESTJSONErrorCodes
+} from 'discord.js';
 import { loadNowLive } from '../lib/nowlive/data.js';
 import { renderNowLiveImage } from '../lib/nowlive/render.js';
 import { ephemeralNoticeMessage, noticeMessage } from '../lib/ui.js';
@@ -82,8 +91,15 @@ export class NowLiveCommand extends Command {
 			this.watchRefresh(interaction, message, build);
 			return message;
 		} catch (error) {
+			// Alguien borró la respuesta mientras se armaba: no queda ningún mensaje para editar.
+			if (error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage) {
+				this.container.logger.warn(`nowlive: la respuesta a ${interaction.user.id} se borró antes de poder editarla.`);
+				return;
+			}
 			this.container.logger.error(error);
-			return interaction.editReply(noticeMessage('error', 'No pude armar la lista de partidas. Probá de nuevo en un rato.'));
+			return interaction
+				.editReply(noticeMessage('error', 'No pude armar la lista de partidas. Probá de nuevo en un rato.'))
+				.catch((replyError: unknown) => this.container.logger.warn('nowlive: no pude avisar el error.', replyError));
 		}
 	}
 
