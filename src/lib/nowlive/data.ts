@@ -194,7 +194,7 @@ export interface NowLiveResult {
 function queueLabelOf(game: RiotActiveGame, arena: boolean): string {
 	if (arena) return 'Arena';
 	if (game.gameType === 'CUSTOM_GAME' || game.gameQueueConfigId === 0) return 'Personalizada';
-	if (game.gameQueueConfigId) return getQueueLabel(game.gameQueueConfigId);
+	if (game.gameQueueConfigId) return getQueueLabel(game.gameQueueConfigId, game.mapId);
 	return game.gameMode === 'ARAM' ? 'ARAM' : 'Partida';
 }
 

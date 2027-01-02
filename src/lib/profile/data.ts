@@ -1,4 +1,5 @@
 import { container } from '@sapphire/framework';
+import { getQueueLabel } from '../riot/queue-labels.js';
 import type { Scalars } from '@prisma/orm-postgres/components/runtime';
 import type { Models } from '../../prisma/contract.js';
 import { QUEUES } from '../constants.js';
@@ -107,7 +108,7 @@ export async function loadProfileData(storedAccount: RiotAccount, { region, guil
 		return {
 			win: entry.win,
 			remake: entry.match.gameDuration < REMAKE_MAX_SECONDS,
-			queueLabel: arena ? 'Arena' : entry.match.queueLabel,
+			queueLabel: arena ? 'Arena' : getQueueLabel(entry.match.queueId, entry.match.mapId),
 			durationSeconds: entry.match.gameDuration,
 			startedAt: entry.match.gameStartTimestamp,
 			championName: entry.championName,
