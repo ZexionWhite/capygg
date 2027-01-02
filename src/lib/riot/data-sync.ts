@@ -35,7 +35,7 @@ const REGULAR_MATCH_SYNC_COUNT = 10;
 export const MATCH_BACKFILL_TARGET = 500;
 const BACKFILL_PAGE_SIZE = 25;
 /** Time budget of one backfill run; the job runs every few minutes. */
-const BACKFILL_RUN_BUDGET_MS = 4 * 60 * 1_000;
+const BACKFILL_RUN_BUDGET_MS = 2 * 60 * 1_000;
 /** Pacing: 2 s per Riot request (~30/min) so the backfill never uses the whole key and commands stay responsive. */
 const BACKFILL_MS_PER_REQUEST = 2_000;
 const MAX_BEHAVIOR_JOBS_PER_RUN = 25;
@@ -385,6 +385,8 @@ export async function backfillAccountMatches(
 	let requests = 1;
 
 	for (const matchId of ids) {
+		// Sin avanzar el offset: al volver, las partidas ya guardadas se saltean sin gastar pedidos.
+		if (backfillShutdown.signal.aborted) return idle({ stored, detailsFetched, errors, requests, skipped: true });
 		try {
 			const outcome = await ingestMatch(account, region, matchId, priority);
 			if (outcome !== 'present') requests++;
@@ -422,7 +424,25 @@ async function markBackfillFinished(account: RiotAccount, offset: number): Promi
 	return updated;
 }
 
-const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const backfillShutdown = new AbortController();
+
+/** Corta el backfill en curso entre partida y partida, para que el worker pueda apagarse sin que systemd lo mate. */
+export function requestBackfillStop(): void {
+	backfillShutdown.abort();
+}
+
+/** Espera `milliseconds`, o menos si se pidió apagar el worker. */
+const sleep = (milliseconds: number) =>
+	new Promise<void>((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			backfillShutdown.signal.removeEventListener('abort', done);
+			resolve();
+		};
+		const timer = setTimeout(done, milliseconds);
+		backfillShutdown.signal.addEventListener('abort', done, { once: true });
+		if (backfillShutdown.signal.aborted) done();
+	});
 
 /**
  * Backfill job: walks the accounts that still have history to fetch, one page each in turn (least progress first, so a
@@ -453,7 +473,7 @@ export async function syncMatchBackfill(options: { msPerRequest?: number; budget
 	let behaviorAnalyzed = 0;
 	let behaviorErrors = 0;
 
-	while (Date.now() < deadline) {
+	while (Date.now() < deadline && !backfillShutdown.signal.aborted) {
 		const startedAt = Date.now();
 		let requests = 0;
 		let didWork = false;
@@ -788,7 +808,8 @@ async function persistMatch(
 					matchId: details.matchId,
 					...data
 				},
-				update: data
+				update: data,
+				conflictOn: ['matchId', 'puuid']
 			});
 		}
 

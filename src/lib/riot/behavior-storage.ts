@@ -57,7 +57,8 @@ async function enqueueParticipants(
 				championName: participant.championName,
 				gameStartTimestamp: participant.match.gameStartTimestamp
 			},
-			update: {}
+			update: {},
+			conflictOn: ['matchId', 'puuid']
 		});
 	}
 }
@@ -223,7 +224,8 @@ async function persistProfileSnapshots(
 						metricsJson: JSON.stringify(summary.metrics),
 						patternsJson: JSON.stringify(summary.patterns),
 						trendJson: JSON.stringify(summary.trends)
-					}
+					},
+					conflictOn: ['puuid', 'profileKey', 'windowSize', 'asOfMatchId', 'algorithmVersion']
 				});
 		}
 	}

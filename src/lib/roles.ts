@@ -127,7 +127,8 @@ export async function syncGuildRole(guild: Guild, definition: RoleDefinition): P
 
 	await container.prisma.orm.public.GuildRole.upsert({
 		create: { guildId: guild.id, key: definition.key, kind: definition.kind, roleId: role.id },
-		update: { kind: definition.kind, roleId: role.id }
+		update: { kind: definition.kind, roleId: role.id },
+		conflictOn: ['guildId', 'key']
 	});
 
 	return 'created';
